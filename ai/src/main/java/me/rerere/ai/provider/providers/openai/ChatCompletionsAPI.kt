@@ -104,7 +104,7 @@ class ChatCompletionsAPI(
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw HttpStatusException(response.code, "Failed to get response: ${response.code} ${response.body?.string()}")
+            throw HttpStatusException.from(response, "Failed to get response: ${response.code} ${response.body?.string()}")
         }
 
         val bodyStr = response.body?.string() ?: ""

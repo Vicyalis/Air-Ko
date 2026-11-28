@@ -9,6 +9,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.Model
 import me.rerere.ai.util.json
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -185,6 +186,88 @@ fun List<UIMessage>.limitContext(limit: Int): List<UIMessage> {
  *
  * @param limit 触发截断的消息条数上限, 小于等于 0 表示不限制
  */
+
+/**
+ * 粗略 token 估算：ASCII 约 4 字符/token，CJK 约 1 字符/token，图片按固定预算计。
+ *
+ * 只用于上下文预算的保守判断，不追求精确：宁可比供应商的分词器多算一点。
+ */
+fun UIMessage.estimateTokens(): Int {
+    var tokens = MESSAGE_OVERHEAD_TOKENS
+    parts.forEach { tokens += it.estimateTokens() }
+    return tokens
+}
+
+private fun UIMessagePart.estimateTokens(): Int = when (this) {
+    is UIMessagePart.Text -> estimateTextTokens(text)
+    is UIMessagePart.Reasoning -> estimateTextTokens(reasoning)
+    is UIMessagePart.Tool -> {
+        var tokens = estimateTextTokens(toolName) + estimateTextTokens(input)
+        output.forEach { tokens += it.estimateTokens() }
+        tokens + TOOL_OVERHEAD_TOKENS
+    }
+    is UIMessagePart.ServerTool -> {
+        estimateTextTokens(toolName) + TOOL_OVERHEAD_TOKENS +
+            estimateTextTokens(input?.toString().orEmpty()) +
+            estimateTextTokens(output?.toString().orEmpty())
+    }
+    is UIMessagePart.ToolCall -> estimateTextTokens(toolName) + estimateTextTokens(arguments) + TOOL_OVERHEAD_TOKENS
+    is UIMessagePart.ToolResult -> estimateTextTokens(toolName) +
+        estimateTextTokens(content.toString()) + estimateTextTokens(arguments.toString()) + TOOL_OVERHEAD_TOKENS
+    is UIMessagePart.Image -> IMAGE_TOKENS
+    is UIMessagePart.Video, is UIMessagePart.Audio, is UIMessagePart.Document -> MEDIA_TOKENS
+    else -> TOOL_OVERHEAD_TOKENS
+}
+
+private fun estimateTextTokens(text: String): Int {
+    if (text.isEmpty()) return 0
+    var ascii = 0
+    var wide = 0
+    for (c in text) {
+        if (c.code < 128) ascii++ else wide++
+    }
+    return ceil(ascii / 3.5 + wide * 1.1).toInt().coerceAtLeast(1)
+}
+
+private const val MESSAGE_OVERHEAD_TOKENS = 4
+private const val TOOL_OVERHEAD_TOKENS = 12
+private const val IMAGE_TOKENS = 1024
+private const val MEDIA_TOKENS = 768
+
+/**
+ * token 预算 + 阶梯滞回：超过 [budget] 时一次性回落到约 60%，之后多轮保持同一前缀，
+ * 让 prompt cache 更容易命中；检查点（压缩摘要）始终保留。
+ *
+ * @param budget 本次请求允许的估算 token 上限，小于等于 0 表示不限制
+ */
+fun List<UIMessage>.limitContextByTokens(budget: Int): List<UIMessage> {
+    if (budget <= 0 || isEmpty()) return this
+    if (sumOf { it.estimateTokens() } <= budget) return this
+
+    val checkpointIndex = indexOfLast { it.isContextCheckpoint }
+    val floorIndex = if (checkpointIndex >= 0) checkpointIndex else 0
+    val target = (budget * CONTEXT_TOKEN_KEEP_RATIO).toInt().coerceAtLeast(1)
+
+    var start = size - 1
+    var used = this[start].estimateTokens()
+    while (start > floorIndex) {
+        val previous = start - 1
+        val previousTokens = this[previous].estimateTokens()
+        if (used + previousTokens > target) break
+        used += previousTokens
+        start = previous
+    }
+    if (start < size - 1) {
+        start = alignContextStart(start)
+    }
+    if (checkpointIndex >= 0 && checkpointIndex < start) {
+        return listOf(this[checkpointIndex]) + subList(start, size)
+    }
+    return subList(start, size)
+}
+
+private const val CONTEXT_TOKEN_KEEP_RATIO = 0.6f
+
 private fun List<UIMessage>.limitMessageCount(limit: Int): List<UIMessage> {
     if (limit <= 0 || this.size <= limit) return this
 

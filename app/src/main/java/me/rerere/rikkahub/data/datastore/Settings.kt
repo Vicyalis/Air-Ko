@@ -124,9 +124,11 @@ data class Settings(
 @Serializable
 data class HarnessSetting(
     val customEnabled: Boolean = false,
-    val maxSteps: Int = 256,
+    val maxSteps: Int = 32,
     val toolOutputKb: Int = 32,
     val networkRetries: Int = 3,
+    // 0 = 按模型 contextLength 自动推导（留 20% 余量）；>0 时作为上下文 token 预算硬上限
+    val contextTokenBudget: Int = 0,
 )
 
 @Serializable

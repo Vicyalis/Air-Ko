@@ -2051,7 +2051,9 @@
   <string name="harness_custom_title">Custom Harness</string>
   <string name="harness_custom_desc">Use custom limits instead of built-in defaults. Advanced users only.</string>
   <string name="harness_max_steps">Max tool steps</string>
-  <string name="harness_max_steps_desc">Upper bound of model/tool rounds per generation (16–512)</string>
+  <string name="harness_max_steps_desc">Upper bound of model/tool rounds per generation (8–128)</string>
+  <string name="harness_context_budget">Context token budget</string>
+  <string name="harness_context_budget_desc">0 = auto from model context length; otherwise a hard cap for the whole prompt (1K-256K)</string>
   <string name="harness_tool_output">Tool output limit</string>
   <string name="harness_tool_output_desc">Truncate a single tool result above this size (4–256 KB)</string>
   <string name="harness_retries">Network retries</string>

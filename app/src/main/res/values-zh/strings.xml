@@ -2053,7 +2053,9 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="harness_custom_title">自定义 Harness</string>
   <string name="harness_custom_desc">使用自定义参数覆盖内置默认值。仅供高级用户使用。</string>
   <string name="harness_max_steps">最大工具步数</string>
-  <string name="harness_max_steps_desc">单次生成中模型/工具往返的上限（16–512）</string>
+  <string name="harness_max_steps_desc">单次生成中模型/工具往返的上限（8–128）</string>
+  <string name="harness_context_budget">上下文 token 预算</string>
+  <string name="harness_context_budget_desc">0 = 按模型上下文长度自动推导；大于 0 时作为整段 prompt 的硬上限（1K-256K）</string>
   <string name="harness_tool_output">工具输出上限</string>
   <string name="harness_tool_output_desc">单次工具结果超过该大小时截断（4–256 KB）</string>
   <string name="harness_retries">网络重试次数</string>

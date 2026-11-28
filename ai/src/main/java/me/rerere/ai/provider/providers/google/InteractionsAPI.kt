@@ -93,7 +93,7 @@ internal class InteractionsAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                throw HttpStatusException(response.code, "Failed to get response: ${response.code} ${response.body.string()}")
+                throw HttpStatusException.from(response, "Failed to get response: ${response.code} ${response.body.string()}")
             }
             val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
             parseInteraction(bodyJson, fallbackModel = params.model.modelId)

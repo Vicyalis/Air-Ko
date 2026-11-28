@@ -662,7 +662,7 @@ class WorkspaceDesktopManager internal constructor(
         const val STOP_WAIT_MS = 30_000L
 
         const val LOG_POLL_INTERVAL_MS = 400L
-        const val HTTP_POLL_INTERVAL_MS = 500L
+        const val HTTP_POLL_INTERVAL_MS = 250L
         const val HTTP_PROBE_TIMEOUT_SECONDS = 2L
     }
 }

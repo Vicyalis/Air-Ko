@@ -85,8 +85,30 @@ fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
                                 onValueChange = { value ->
                                     update { it.copy(maxSteps = value.toInt()) }
                                 },
-                                valueRange = 16f..512f,
-                                steps = 30,
+                                valueRange = 8f..128f,
+                                steps = 59,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        formItem(
+                            headlineContent = { Text(stringResource(R.string.harness_context_budget)) },
+                            supportingContent = { Text(stringResource(R.string.harness_context_budget_desc)) },
+                            trailingContent = {
+                                CardGroupValue(
+                                    if (harness.contextTokenBudget == 0) "Auto"
+                                    else (harness.contextTokenBudget / 1024).toString() + "K"
+                                )
+                            },
+                        ) {
+                            Slider(
+                                value = harness.contextTokenBudget.toFloat(),
+                                onValueChange = { value ->
+                                    val snapped = if (value <= 0f) 0
+                                        else (value / 4096f).toInt().coerceAtLeast(1) * 4096
+                                    update { it.copy(contextTokenBudget = snapped) }
+                                },
+                                valueRange = 0f..262144f,
+                                steps = 63,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

@@ -107,7 +107,7 @@ class ResponseAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                throw HttpStatusException(response.code, "Failed to get response: ${response.code} ${response.body.string()}")
+                throw HttpStatusException.from(response, "Failed to get response: ${response.code} ${response.body.string()}")
             }
 
             val bodyStr = response.body.string()

@@ -528,6 +528,11 @@ private fun DesktopWebView(
                 settings.loadWithOverviewMode = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
+                // VS Code 桌面端按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，字体巨大。
+                // 对 code-server 用 75% 初始缩放换来更接近桌面的布局（noVNC/Jupyter 保持原样）。
+                if (url.contains(":8081")) {
+                    setInitialScale(75)
+                }
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 webViewClient = client

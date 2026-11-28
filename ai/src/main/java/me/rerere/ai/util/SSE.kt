@@ -43,8 +43,8 @@ class SSEEventSource(
             if (!response.isSuccessful) {
                 listener.onFailure(
                     this,
-                    HttpStatusException(
-                        response.code,
+                    HttpStatusException.from(
+                        response,
                         "Failed to get response: ${response.code} ${response.body?.string()}",
                     ),
                     response,

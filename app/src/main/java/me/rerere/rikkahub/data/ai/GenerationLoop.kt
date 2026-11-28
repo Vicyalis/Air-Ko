@@ -31,6 +31,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.handleTextGenerationResult
 import me.rerere.ai.ui.limitContext
+import me.rerere.ai.ui.limitContextByTokens
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
@@ -79,6 +80,8 @@ private const val MAX_PROVIDER_NETWORK_RETRIES = 3
 private const val INITIAL_PROVIDER_RETRY_DELAY_MS = 1_000L
 private const val MAX_PROVIDER_RETRY_DELAY_MS = 30_000L
 
+private const val MAX_RETRY_AFTER_MS = 60_000L
+
 /** 429/5xx 属于可重试的服务端失败；408/409/425 也常见于网关与并发冲突。 */
 private val RETRYABLE_HTTP_CODES = setOf(408, 409, 425, 429, 500, 502, 503, 504, 529)
 
@@ -106,7 +109,7 @@ class GenerationLoop(
         assistant: Assistant,
         memories: List<MemoryFile>? = null,
         tools: List<Tool> = emptyList(),
-        maxSteps: Int = 256,
+        maxSteps: Int = 32,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         conversationSystemPrompt: String? = null,
         conversationId: Uuid? = null,
@@ -118,10 +121,12 @@ class GenerationLoop(
         val providerImpl = providerManager.getProviderByType(provider)
 
         val harness = settings.harness
+        // 默认 agent 循环上限 32（OpenAI Agents SDK 默认 10，DSH 也是数步级）；
+        // 防止模型陷入工具循环时把 token 和电量烧光。自定义模式下允许 1..128。
         val effectiveMaxSteps = if (harness.customEnabled) {
-            harness.maxSteps.coerceIn(1, 512)
+            harness.maxSteps.coerceIn(1, 128)
         } else {
-            maxSteps
+            maxSteps.coerceIn(1, 64)
         }
         val toolOutputLimit = if (harness.customEnabled) {
             harness.toolOutputKb.coerceIn(4, 256) * 1024
@@ -398,7 +403,7 @@ class GenerationLoop(
         conversationId: Uuid? = null,
         workspaceCwd: String? = null,
     ) {
-        val internalMessages = buildList {
+        val transformedMessages = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
                     if (assistant.allowConversationSystemPrompt && !conversationSystemPrompt.isNullOrBlank()) {
@@ -438,6 +443,16 @@ class GenerationLoop(
             processingStatus = processingStatus,
             workspaceCwd = workspaceCwd,
         )
+        // token 预算：探针用模型 contextLength，给输出和系统提示留 20%+1024 余量；
+        // 自定义 harness 可直接指定硬上限。预算裁剪与条数裁剪叠加，先条数后 token。
+        val harness = settings.harness
+        val autoBudget = model.contextLength * 4 / 5 - (assistant.maxTokens ?: 0) - 1024
+        val tokenBudget = if (harness.customEnabled && harness.contextTokenBudget > 0) {
+            harness.contextTokenBudget.coerceIn(1024, model.contextLength)
+        } else {
+            autoBudget.coerceAtLeast(1024)
+        }
+        val internalMessages = transformedMessages.limitContextByTokens(tokenBudget)
 
         var messages: List<UIMessage> = messages
         val retryLimit = if (settings.harness.customEnabled) {
@@ -582,7 +597,11 @@ class GenerationLoop(
         // 指数退避 + 抖动，避免多个并发会话在同一秒一起重试
         val baseDelay = (INITIAL_PROVIDER_RETRY_DELAY_MS shl retryCount)
             .coerceAtMost(MAX_PROVIDER_RETRY_DELAY_MS)
-        val retryDelay = baseDelay + kotlin.random.Random.nextLong(0L, 250L)
+        // 供应商要求等待（429/503 的 Retry-After）时不要抢跑；上限 60s，避免卡死
+        val retryAfter = (error as? HttpStatusException)?.retryAfterMillis
+            ?.coerceIn(0L, MAX_RETRY_AFTER_MS)
+            ?: 0L
+        val retryDelay = maxOf(baseDelay, retryAfter) + kotlin.random.Random.nextLong(0L, 250L)
         processingStatus.value = context.getString(
             R.string.chat_generation_network_retrying,
             getNetworkErrorMessage(error),
