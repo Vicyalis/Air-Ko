@@ -464,6 +464,20 @@ private fun DesktopPlaceholder(
     }
 }
 
+private const val VNC_FIT_SCRIPT = "(function(){" +
+    "var H=window.innerHeight,W=window.innerWidth;" +
+    "var h=document.documentElement,b=document.body;" +
+    "if(h){h.style.height=H+'px';h.style.width=W+'px';}" +
+    "if(b){b.style.height=H+'px';b.style.width=W+'px';b.style.minHeight=H+'px';}" +
+    "var s=document.getElementById('screen');" +
+    "if(s){var tb=document.getElementById('top_bar');" +
+    "var top=tb?tb.getBoundingClientRect().height:0;" +
+    "var sh=H-top;s.style.height=sh+'px';s.style.width=W+'px';s.style.flex='0 0 auto';" +
+    "for(var i=0;i<s.children.length;i++){var c=s.children[i];c.style.height=sh+'px';c.style.width=W+'px';}}" +
+    "window.dispatchEvent(new Event('resize'));" +
+    "})()"
+
+
 /**
  * 只认回环地址的内嵌浏览器。
  *
@@ -502,6 +516,14 @@ private fun DesktopWebView(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 currentOnLoadingChange(false)
+                // noVNC 的 vnc_lite.html 没有 viewport meta，WebView 里 html/body 高度会被算成 0，
+                // #screen 高度 0 + overflow hidden 会把 canvas 整个裁掉（页面只剩底色）。
+                // 用 innerHeight 显式给 html/body/#screen 及其子容器设置像素高度，再触发 resize。
+                if (url?.contains(":6080") == true) {
+                    view?.evaluateJavascript(VNC_FIT_SCRIPT, null)
+                    view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 1200)
+                    view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 3500)
+                }
             }
 
             override fun onReceivedError(
