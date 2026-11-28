@@ -1,0 +1,86 @@
+# Air-Ko 0.0.10 · Proot / 桌面 / 性能验证记录
+
+更新时间：2026-11-29 · 设备：Redmi 22041211AC（Android 14，arm64-v8a）
+
+本文件记录 0.0.10 周期内对 proot 运行时、发行版 rootfs、包管理器、桌面与 code-server 的实测结果与基准数据，供回归对比使用。
+
+## 1. proot 运行时
+
+- 版本：Termux proot **5.1.107.102**（打包为 `libproot_exec.so` + `libproot_loader.so`）
+- 关键参数：`--root-id --link2symlink --kill-on-exit`
+- `PROOT_L2S_DIR` 必须是 rootfs 的**兄弟目录**（`<workspace>/.l2s`），否则 apt/dpkg 的备份硬链接会失败
+- 依赖 `libtalloc.so.2`、`libandroid-shmem.so`，运行时从 assets 解到 `files/proot-libs/<abi>`
+
+### 冷启动基准（`/bin/true`，含 adb 往返约 0.10s）
+
+| 发行版 | 中位耗时（含 adb） | 估算 proot 净开销 | 备注 |
+|---|---|---|---|
+| Alpine 3.24 | 0.11–0.21s | ~0.05–0.11s | musl + busybox，最小 |
+| Ubuntu 24.04 base | 0.24–0.41s | ~0.15–0.30s | glibc |
+| Fedora 44（OCI rootfs） | 0.74–1.00s | ~0.65–0.90s | glibc + 完整基础系统，冷启动明显更重 |
+
+### `PROOT_NO_SECCOMP=1` 对比（关闭 seccomp 加速）
+
+| 发行版 | 默认（seccomp 开启） | 设置 PROOT_NO_SECCOMP=1 |
+|---|---|---|
+| Alpine | 0.21s | 0.25s |
+| Ubuntu | 0.37s | 0.50s |
+| Fedora | 0.75s | 1.55s |
+
+结论：**保持 seccomp 默认开启**，关闭会显著变慢（Fedora 约 2 倍）。
+
+## 2. 包管理器与硬链接
+
+| 发行版 | 包管理器 | 实测 | 结果 |
+|---|---|---|---|
+| Alpine | apk | `apk update` / `apk add` | ✅ |
+| Ubuntu | apt | 修复 L2S 后 `apt-get install --reinstall` | ✅ EXIT=0 |
+| Fedora | dnf | `dnf install -y tree` | ✅ rpm 事务 Complete（169.6 KiB） |
+
+硬链接（`--link2symlink` 链路）验证：
+
+```text
+[root@localhost workspace]# ls -li /workspace/a /workspace/b
+333561 -rw-------. 2 root root 2 Nov 28 21:54 /workspace/a
+333561 -rw-------. 2 root root 2 Nov 28 21:54 /workspace/b
+```
+
+Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导致，修正后不再复现。
+
+## 3. 桌面与 code-server 矩阵
+
+| 桌面/服务 | Alpine | Ubuntu | Fedora | 说明 |
+|---|---|---|---|---|
+| noVNC（Xvfb + x11vnc + Openbox + xterm） | ✅ | — | — | 独立 VNC 客户端可截到 xterm 画面并输入 `VNC_OK` |
+| JupyterLab | ✅ | — | — | pip 安装约 200MB，WebView 可显示文件浏览器/Launcher |
+| code-server | ✅ | ✅ | ✅ | Fedora 上 node 进程正常，VS Code 界面可见 workspace 文件 |
+
+### 桌面启动相关修复
+
+- noVNC 画布在 WebView 中不可见：`html/body/#screen` 高度被算成 0，通过 onPageFinished 按 innerHeight 注入显式像素高度 + 缩放修复；
+- Xvfb/x11vnc 启动顺序：先起 x11vnc 再起 WM/xterm，避免 `XOpenDisplay failed`；
+- WM 选择：**Openbox 优先、Fluxbox 回退**（Fluxbox 在最小 rootfs 上会启动数秒后静默退出）；
+- 启动幂等：端口已响应时只预热不再执行启动脚本，防止并发 start 的清理逻辑互相杀掉 Xvfb/WM；
+- 孤儿进程清理：启动前清理 `airko-ws.py / Xvfb / x11vnc / fluxbox / xterm`，避免端口占用导致“运行中/无法停止”误判。
+
+## 4. 安装耗时观察（真机，Wi‑Fi）
+
+- Alpine rootfs：约 3.8MB，秒级完成；
+- Fedora OCI rootfs：压缩约 66MB，下载 + 解包 + 安装约 1–2 分钟；
+- JupyterLab（pip）：约 200MB，约 1.5 分钟（下载峰值 ~68MB/s）；
+- Fedora code-server 安装（dnf + 下载）：约 60 秒；
+- 桌面启动到 WebView 可用：约 12–18 秒（含首次加载 VS Code/前端资源）。
+
+## 5. 已知限制
+
+- Debian 官方 cloud 镜像 `nocloud` 实际是包含 `disk.raw` 的磁盘镜像 tar，无法作为 rootfs 使用；Debian 暂不在可选发行版里；
+- GNOME 桌面尚未在本周期内完成安装/启动验证；
+- JupyterLab 在 WebView 里纵向填充仍不完整（内容集中在上半屏），后续继续优化；
+- UI 自动化测试中 Compose 按钮偶发需要长按才能触发，属于测试脚本问题，不影响真实触摸。
+
+## 6. 后续优化方向
+
+1. Fedora 冷启动偏重（0.6–0.9s）：评估精简 rootfs（coreutils-single、去除不必要包）或用更小的 Fedora minimal 镜像；
+2. code-server 预热与空闲回收策略复测；
+3. GNOME 桌面链路；
+4. 多工作区并发与长稳回归。
