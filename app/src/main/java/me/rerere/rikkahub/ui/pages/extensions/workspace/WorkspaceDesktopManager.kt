@@ -412,9 +412,13 @@ class WorkspaceDesktopManager internal constructor(
         } else {
             path
         }
+        // Alpine 默认没有 bash，硬编码 bash 会让所有桌面安装/启动以退出码 127 失败。
+        // 有 bash 用 bash（脚本里可能有 bash 扩展），否则退回 POSIX sh。
+        val shell = "if command -v bash >/dev/null 2>&1; then " +
+            "exec bash /workspace/" + executePath + "; else exec sh /workspace/" + executePath + "; fi"
         return repository.executeCommand(
             id = workspaceId,
-            command = "bash /workspace/$executePath",
+            command = shell,
             timeoutMillis = timeoutMillis,
             stdin = stdin,
             killOnExit = !detached,
@@ -431,7 +435,8 @@ class WorkspaceDesktopManager internal constructor(
      */
     private fun buildDetachedRunScript(scriptPath: String): String = buildString {
         appendLine(": > ${WorkspaceDesktopCatalog.LOG_PATH}")
-        appendLine("bash /workspace/$scriptPath")
+        // Alpine 没有 bash：wrapper 自身可能由 sh 执行，内部也不能硬编码 bash
+        appendLine("if command -v bash >/dev/null 2>&1; then bash /workspace/" + scriptPath + "; else sh /workspace/" + scriptPath + "; fi")
         appendLine("__airko_rc=\$?")
         appendLine(
             "printf '\\n[Air-Ko] start exit code: %s\\n' \"\$__airko_rc\" " +

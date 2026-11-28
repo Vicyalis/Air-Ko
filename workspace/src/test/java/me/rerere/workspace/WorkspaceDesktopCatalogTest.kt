@@ -132,7 +132,7 @@ class WorkspaceDesktopCatalogTest {
     @Test
     fun `isLocalUrl only trusts loopback hosts`() {
         assertTrue(WorkspaceDesktopCatalog.isLocalUrl("http://127.0.0.1:8081/"))
-        assertTrue(WorkspaceDesktopCatalog.isLocalUrl("http://localhost:6080/vnc.html"))
+        assertTrue(WorkspaceDesktopCatalog.isLocalUrl("http://localhost:6080/vnc_lite.html"))
         assertTrue(WorkspaceDesktopCatalog.isLocalUrl("http://[::1]:8888/lab"))
         assertFalse(WorkspaceDesktopCatalog.isLocalUrl("http://192.168.1.5:8081/"))
         assertFalse(WorkspaceDesktopCatalog.isLocalUrl("https://example.com/"))
@@ -282,7 +282,7 @@ class WorkspaceDesktopCatalogTest {
     fun `gnome and niri plans use vnc with per distro packages`() {
         val gnome = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.GNOME, WorkspacePackageManager.APT)!!
         assertEquals(6080, gnome.port)
-        assertEquals("http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale", gnome.url)
+        assertEquals("http://127.0.0.1:6080/vnc_lite.html?autoconnect=true&resize=scale", gnome.url)
         assertTrue(gnome.installScript!!.contains("gnome-shell"))
         // GNOME 49 起没有 X11 会话, 先查候选版本再决定是否下载
         assertTrue(gnome.installScript!!.contains("-ge 49"))
@@ -342,7 +342,7 @@ class WorkspaceDesktopCatalogTest {
     fun `kde and cinnamon plans use x11 vnc with per distro packages`() {
         val kde = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.KDE, WorkspacePackageManager.APT)!!
         assertEquals(6080, kde.port)
-        assertEquals("http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale", kde.url)
+        assertEquals("http://127.0.0.1:6080/vnc_lite.html?autoconnect=true&resize=scale", kde.url)
         assertNotNull(kde.sizeHintBytes)
         assertNotNull(kde.installMinutes)
         assertTrue(kde.installScript!!.contains("plasma-desktop"))
@@ -386,7 +386,7 @@ class WorkspaceDesktopCatalogTest {
     fun `hyprland plan uses headless wayland with wayvnc`() {
         val pacman = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.HYPRLAND, WorkspacePackageManager.PACMAN)!!
         assertEquals(6080, pacman.port)
-        assertEquals("http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale", pacman.url)
+        assertEquals("http://127.0.0.1:6080/vnc_lite.html?autoconnect=true&resize=scale", pacman.url)
         assertNotNull(pacman.sizeHintBytes)
         assertNotNull(pacman.installMinutes)
         assertTrue(pacman.installScript!!.contains("cage hyprland wayvnc"))
@@ -436,7 +436,7 @@ class WorkspaceDesktopCatalogTest {
             assertTrue("$desktop must expose the web port", start.contains("127.0.0.1:6080"))
             assertTrue("$desktop must forward to the raw vnc port", start.contains("127.0.0.1:5900"))
             assertEquals(
-                "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale",
+                "http://127.0.0.1:6080/vnc_lite.html?autoconnect=true&resize=scale",
                 plan.url,
             )
         }
@@ -446,7 +446,7 @@ class WorkspaceDesktopCatalogTest {
     fun `novnc plan uses the web socket port and binds loopback only`() {
         val plan = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.NOVNC, WorkspacePackageManager.APK)!!
         assertEquals(6080, plan.port)
-        assertEquals("http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale", plan.url)
+        assertEquals("http://127.0.0.1:6080/vnc_lite.html?autoconnect=true&resize=scale", plan.url)
 
         val start = plan.startScript!!
         assertTrue(start.contains("Xvfb :99"))

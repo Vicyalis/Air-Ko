@@ -614,7 +614,7 @@ object WorkspaceDesktopCatalog {
 
     /** noVNC 页面地址: autoconnect 免去手动点「连接」, resize=scale 让画面铺满 WebView。 */
     private fun vncWebUrl(): String? =
-        urlFor(PORT_NOVNC)?.let { "${it}vnc.html?autoconnect=true&resize=scale" }
+        urlFor(PORT_NOVNC)?.let { "${it}vnc_lite.html?autoconnect=true&resize=scale" }
 
     private const val NOVNC_PROBE =
         "{ test -f /usr/share/novnc/vnc.html || test -f /usr/share/webapps/novnc/vnc.html || " +
