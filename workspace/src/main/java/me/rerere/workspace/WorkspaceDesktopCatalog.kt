@@ -673,7 +673,18 @@ object WorkspaceDesktopCatalog {
             WorkspacePackageManager.UNKNOWN -> unknownDistroScript("noVNC")
         }
 
+    /** App 被强停/崩溃后可能留下孤儿 Xvfb/x11vnc/websockify，占着端口会让下次 start/stop 误判。 */
+    private fun staleDesktopSweep(): String = script(
+        "# 清掉上一次非正常退出留下的桌面进程（端口仍响应会被误判为「运行中」）",
+        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -x Xvfb >/dev/null 2>&1 || true",
+        "pkill -x x11vnc >/dev/null 2>&1 || true",
+        "pkill -x fluxbox >/dev/null 2>&1 || true",
+        "pkill -x xterm >/dev/null 2>&1 || true",
+    )
+
     private fun novncStartScript(): String = script(
+        staleDesktopSweep(),
         "export DISPLAY=:99",
         "export XDG_RUNTIME_DIR=/run",
         "mkdir -p \"\$XDG_RUNTIME_DIR\" /tmp/.X11-unix",
