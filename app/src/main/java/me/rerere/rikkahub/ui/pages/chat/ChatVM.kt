@@ -57,7 +57,6 @@ private const val QUOTE_MAX_LINES = 6
 
 class ChatVM(
     id: String,
-    private val temporary: Boolean,
     private val context: Application,
     private val settingsStore: SettingsStore,
     private val conversationRepo: ConversationRepository,
@@ -126,7 +125,7 @@ class ChatVM(
 
         // 初始化对话
         viewModelScope.launch {
-            chatService.initializeConversation(_conversationId, temporary)
+            chatService.initializeConversation(_conversationId)
         }
 
         // 记住对话ID, 方便下次启动恢复
@@ -137,18 +136,6 @@ class ChatVM(
         voiceSession.stop()
         super.onCleared()
         DeviceControlSessionGuard.end(context, _conversationId.toString())
-        // 临时对话退出即删除，不进入历史记录；输入框里尚未发送的附件与队列附件也要一起清理。
-        if (temporary) {
-            val snapshot = conversation.value
-            val unsentFiles = inputState.messageContent.localFileUrls()
-            val queuedFiles = messageQueue.value.messages.flatMap { it.parts }.localFileUrls()
-            appScope.launch {
-                runCatching { conversationRepo.deleteConversation(snapshot) }
-                runCatching {
-                    filesManager.deleteChatFiles((unsentFiles + queuedFiles).map { it.toUri() })
-                }
-            }
-        }
         // 移除对话引用
         chatService.removeConversationReference(_conversationId)
     }

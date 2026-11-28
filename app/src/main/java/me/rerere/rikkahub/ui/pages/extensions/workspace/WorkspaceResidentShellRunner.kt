@@ -55,6 +55,10 @@ class WorkspaceResidentShellRunner(
             BUSYBOX_CANDIDATES.any { File(linuxDir, it).exists() }
 
     override fun execute(context: WorkspaceShellContext): WorkspaceCommandResult {
+        // 桌面守护进程（detached）必须走 proot fallback：常驻 AI 会话带 --kill-on-exit、
+        // 也不带 --sysvipc，桌面寄生在里面会被 AI 会话回收连带杀掉，X/dbus 也缺 IPC。
+        if (context.detachedOutputPath != null) return fallback.execute(context)
+
         // 需要喂 stdin 的命令退回 proot：往 PTY 里灌输入会与行编辑、回显搅在一起，
         // 而且命令文本本身也可能被前台进程当成输入读走，风险不值得担
         if (context.stdin != null) return fallback.execute(context)
@@ -378,8 +382,8 @@ class WorkspaceResidentShellRunner(
         const val RUNNER_FILE_PREFIX = ".airko_run_"
         const val OUTPUT_FILE_PREFIX = ".airko_out_"
 
-        /** 轮询间隔。100ms 对交互体感足够，又不至于让 IO 线程空转。 */
-        const val POLL_INTERVAL_MS = 100L
+        /** 轮询间隔。25ms 在每个 AI 命令上省下约 50ms 固定延迟，IO 线程开销可忽略。 */
+        const val POLL_INTERVAL_MS = 25L
 
         /** Ctrl-C 之后留给命令收尾的时间。 */
         const val INTERRUPT_GRACE_MS = 2_000L

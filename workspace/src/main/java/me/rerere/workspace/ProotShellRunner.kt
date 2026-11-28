@@ -92,9 +92,12 @@ class ProotShellRunner(
             environment()["PROOT_LOADER"] = loader.absolutePath
             environment()["PROOT_TMP_DIR"] = context.tempDir.absolutePath
             environment()["TMPDIR"] = context.tempDir.absolutePath
-            // link2symlink 的产物集中到 rootfs 内固定目录: 并发会话一个显式一个隐式会 race,
-            // 且集中后备份/清理/诊断都只要看一处 (与 proot-distro 的做法一致)
-            environment()["PROOT_L2S_DIR"] = File(context.linuxDir, L2S_DIR_NAME)
+            // link2symlink 的产物必须放在 rootfs **外面**（linux 的兄弟目录）：
+            // PROOT_L2S_DIR 里的硬链接替身会被写成宿主机绝对路径，放在 rootfs 内时
+            // 这些路径在 guest 里解析不到，ln/dpkg 备份链接会直接 ENOENT，
+            // 表现为 Ubuntu 下 apt 安装/重装报 "unable to make backup link ... No such file or directory"。
+            // 放在 workspace 目录（rootfs 的兄弟位置）才与 proot-distro / Termux 的布局一致。
+            environment()["PROOT_L2S_DIR"] = File(context.linuxDir.parentFile ?: context.linuxDir, L2S_DIR_NAME)
                 .apply { mkdirs() }.absolutePath
             // 宿主的 LD_* 不该泄漏进 proot 自身, 否则偶发 "CANNOT LINK EXECUTABLE"
             environment().remove("LD_PRELOAD")

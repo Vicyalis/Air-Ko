@@ -301,14 +301,14 @@ class ChatService(
 
     // ---- 初始化对话 ----
 
-    suspend fun initializeConversation(conversationId: Uuid, temporary: Boolean = false) {
+    suspend fun initializeConversation(conversationId: Uuid) {
         sessionManager.withSession(conversationId) { session ->
-            ensureInitialized(session, temporary)
+            ensureInitialized(session)
             settingsStore.selectAssistant(session.state.value.assistantId)
         }
     }
 
-    private suspend fun ensureInitialized(session: ConversationSession, temporary: Boolean = false) {
+    private suspend fun ensureInitialized(session: ConversationSession) {
         session.initialize {
             loadConversation(session.id) ?: run {
                 // 新建对话, 并添加预设消息
@@ -317,7 +317,7 @@ class ChatService(
                     id = session.id,
                     assistantId = assistant.id,
                     newConversation = true
-                ).copy(temporary = temporary).updateCurrentMessages(assistant.presetMessages)
+                ).updateCurrentMessages(assistant.presetMessages)
             }
         }
     }

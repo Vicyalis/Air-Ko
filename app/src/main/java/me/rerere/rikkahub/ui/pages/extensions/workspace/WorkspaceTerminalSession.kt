@@ -110,8 +110,9 @@ internal fun createWorkspaceTerminalSession(
         "PROOT_LOADER=${loader.absolutePath}",
         "PROOT_TMP_DIR=${tempDir.absolutePath}",
         "TMPDIR=${tempDir.absolutePath}",
-        // link2symlink 产物集中一处, 避免并发会话隐式/显式目录 race
-        "PROOT_L2S_DIR=${File(linuxDir, ".l2s").apply { mkdirs() }.absolutePath}",
+        // link2symlink 产物必须放在 rootfs 外面（linux 的兄弟目录），否则 Ubuntu 的
+        // dpkg 备份硬链接会在 guest 里解析不到而报 ENOENT；见 ProotShellRunner 的说明。
+        "PROOT_L2S_DIR=${File(workspaceDir, ".l2s").apply { mkdirs() }.absolutePath}",
     )
 
     if (shellCompatibilityMode) {

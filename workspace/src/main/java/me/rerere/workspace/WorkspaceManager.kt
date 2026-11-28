@@ -383,7 +383,9 @@ class WorkspaceManager(
             File(linuxDir(root), "var/tmp").let { if (it.exists()) it.deleteRecursively() }
             // socket 短路径运行目录 (残留的 wayland/X11 socket 会让下次启动连到死进程)
             runtimeDir(root)?.let { if (it.exists()) it.deleteRecursively() }
-            // link2symlink 的产物: 启动时没有存活会话, 可以整体清掉
+            // 旧的 link2symlink 目录曾放在 rootfs 内（会破坏 guest 的硬链接解析），启动时清掉；
+            // 新版放在 linux 的兄弟目录，是运行中 proot 的硬链接仓库，桌面 detached proot 可能
+            // 在 App 进程重启后仍存活，这里绝不能删（删了运行中的登录/备份链接会全部断掉）。
             File(linuxDir(root), L2S_DIR_NAME).let { if (it.exists()) it.deleteRecursively() }
         }
     }

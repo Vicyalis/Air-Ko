@@ -2059,8 +2059,6 @@
   <string name="harness_warning_title">Enable custom Harness?</string>
   <string name="harness_warning_message">Custom limits change how the agent loop behaves. Too small a step limit can cut off tool tasks; too large a tool output can overflow the context. Only continue if you understand the trade-offs.</string>
   <string name="harness_warning_wait">Please wait %1$d s</string>
-  <string name="chat_drawer_temporary">Temporary chat</string>
-  <string name="chat_drawer_temporary_desc">Not saved to history; discarded when closed</string>
   <string name="desktop_floating_chat">Chat</string>
   <string name="desktop_floating_pin">Pin panel</string>
   <string name="desktop_floating_unpin">Unpin panel</string>

@@ -34,7 +34,6 @@ val viewModelModule = module {
     viewModel<ChatVM> { params ->
         ChatVM(
             id = params.get(),
-            temporary = params.get(),
             context = get(),
             settingsStore = get(),
             conversationRepo = get(),
