@@ -647,7 +647,7 @@ object WorkspaceDesktopCatalog {
             WorkspacePackageManager.APK -> script(
                 "set -e",
                 "# xterm 让用户进桌面后有东西可点: 只有一个空窗口管理器的话看起来像坏了",
-                "apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify procps-ng font-misc-misc",
+                "apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify procps-ng font-misc-misc fontconfig",
             )
 
             WorkspacePackageManager.APT -> script(
@@ -678,6 +678,8 @@ object WorkspaceDesktopCatalog {
         "export XDG_RUNTIME_DIR=/run",
         "mkdir -p \"\$XDG_RUNTIME_DIR\" /tmp/.X11-unix",
         "chmod 700 \"\$XDG_RUNTIME_DIR\"",
+        "# Alpine 等最小 rootfs 里 fontconfig 缓存可能为空，字体找不到会导致 fluxbox 起不来/窗口缺失",
+        "(command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1 || true)",
         "# 清掉上次残留的 X socket/锁, 避免 Xvfb 起不来",
         "rm -f /tmp/.X11-unix/X99 /tmp/.X99-lock",
         "# 三个进程都只监听回环; websockify(noVNC 网页 + websocket) 是唯一入口, 只有 App 的 WebView 会连它",
