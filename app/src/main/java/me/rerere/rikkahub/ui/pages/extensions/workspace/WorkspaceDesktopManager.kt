@@ -290,6 +290,13 @@ class WorkspaceDesktopManager internal constructor(
             return@launchAction WorkspaceDesktopFailure(WorkspaceDesktopFailure.Kind.ROOTFS_MISSING)
         }
 
+        // 已经在运行就不要重复启动：脚本开头的 stale sweep 会杀掉现有 Xvfb/fluxbox，
+        // 两个并发的 start 会互相清场，表现为 WM 消失只剩灰屏。
+        if (awaitHttpState(plan.port, wantRunning = true, workspaceId = workspaceId)) {
+            warmUp(plan)
+            return@launchAction null
+        }
+
         // 桌面启动必须「发射后不管」: 守护进程的 leader proot 要长期留守当翻译层,
         // 命令本身不会退出, 启动成败统一交给端口探测 + 日志退出码标记判定
         runDesktopScript(
