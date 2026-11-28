@@ -647,14 +647,14 @@ object WorkspaceDesktopCatalog {
             WorkspacePackageManager.APK -> script(
                 "set -e",
                 "# xterm 让用户进桌面后有东西可点: 只有一个空窗口管理器的话看起来像坏了",
-                "apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify procps-ng font-misc-misc fontconfig",
+                "apk add --no-cache xvfb x11vnc fluxbox openbox xterm novnc websockify procps-ng font-misc-misc fontconfig",
             )
 
             WorkspacePackageManager.APT -> script(
                 "set -e",
                 "export DEBIAN_FRONTEND=noninteractive",
                 "apt-get update",
-                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm novnc websockify procps xfonts-base",
+                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox openbox xterm novnc websockify procps xfonts-base",
             )
 
             WorkspacePackageManager.PACMAN -> script(
@@ -667,7 +667,7 @@ object WorkspaceDesktopCatalog {
 
             WorkspacePackageManager.DNF -> script(
                 "set -e",
-                "dnf install -y xorg-x11-server-Xvfb x11vnc fluxbox xterm novnc python3-websockify procps-ng xorg-x11-fonts-misc",
+                "dnf install -y xorg-x11-server-Xvfb x11vnc fluxbox openbox xterm novnc python3-websockify procps-ng xorg-x11-fonts-misc",
             )
 
             WorkspacePackageManager.UNKNOWN -> unknownDistroScript("noVNC")
@@ -697,31 +697,35 @@ object WorkspaceDesktopCatalog {
         "nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > $LOG_PATH 2>&1 &",
         // 等 X socket 就绪（固定 sleep 在快机上是纯等待，慢机上又不够）
         "for __airko_i in \$(seq 1 50); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done",
-        "# 窗口管理器要确认真的存活: Fluxbox 在最小 rootfs 上可能因字体/主题问题静默退出，",
-        "# 只剩一个灰色 X root window，用户会以为桌面坏了。",
-        "if command -v fluxbox >/dev/null 2>&1; then",
-        "  # detached 启动的 proot leader 会在脚本结束后退出；fluxbox 对 SIGHUP 处理与其他进程不同，",
-        "  # 会被一起带走，留下灰色 X root。用 setsid 脱离会话，保证 WM 活下来。",
-        "  if command -v setsid >/dev/null 2>&1; then",
-        "    setsid fluxbox >> $LOG_PATH 2>&1 &",
-        "  else",
-        "    nohup fluxbox >> $LOG_PATH 2>&1 &",
-        "  fi",
-        "  __airko_wm=\$!",
-        "  sleep 1",
-        "  if kill -0 \$__airko_wm 2>/dev/null; then",
-        "    echo \"[Air-Ko] fluxbox started pid=\$__airko_wm\" >> $LOG_PATH",
-        "  else",
-        "    echo '[Air-Ko] fluxbox exited early' >> $LOG_PATH",
-        "  fi",
+        "# proot 里没有 SysV 共享内存 (shmget ENOSYS), 不加 -noshm 的话 x11vnc 会直接退出",
+        "# 先起 x11vnc 并等它完成 screen setup，X 一定可连接后再起 WM/终端，避免 XOpenDisplay failed",
+        "nohup x11vnc -display :99 -forever -shared -nopw -localhost -noshm -rfbport $VNC_RAW_PORT >> $LOG_PATH 2>&1 &",
+        "for __airko_i in \$(seq 1 50); do pgrep -x x11vnc >/dev/null 2>&1 && break; sleep 0.1; done",
+        "# 首选 openbox（在部分最小 rootfs 上比 fluxbox 稳定），没有则回退 fluxbox；失败重试",
+        "__airko_wmbin=''",
+        "for __airko_c in openbox fluxbox; do",
+        "  if command -v \$__airko_c >/dev/null 2>&1; then __airko_wmbin=\$__airko_c; break; fi",
+        "done",
+        "if [ -n \"\$__airko_wmbin\" ]; then",
+        "  for __airko_try in 1 2 3; do",
+        "    if command -v setsid >/dev/null 2>&1; then",
+        "      setsid \$__airko_wmbin >> $LOG_PATH 2>&1 &",
+        "    else",
+        "      nohup \$__airko_wmbin >> $LOG_PATH 2>&1 &",
+        "    fi",
+        "    __airko_wm=\$!",
+        "    sleep 3",
+        "    if kill -0 \$__airko_wm 2>/dev/null; then",
+        "      echo \"[Air-Ko] wm started bin=\$__airko_wmbin pid=\$__airko_wm try=\$__airko_try\" >> $LOG_PATH",
+        "      break",
+        "    fi",
+        "    echo \"[Air-Ko] wm exited early bin=\$__airko_wmbin try=\$__airko_try\" >> $LOG_PATH",
+        "  done",
         "else",
-        "  echo '[Air-Ko] fluxbox not found' >> $LOG_PATH",
+        "  echo '[Air-Ko] no window manager found' >> $LOG_PATH",
         "fi",
         "# 主动开一个终端窗口, 不然用户只能看到空桌面",
         "(command -v xterm >/dev/null 2>&1 && nohup xterm -geometry 80x24+10+10 >> $LOG_PATH 2>&1 &)",
-        "# proot 里没有 SysV 共享内存 (shmget ENOSYS), 不加 -noshm 的话 x11vnc 会直接退出",
-        "nohup x11vnc -display :99 -forever -shared -nopw -localhost -noshm -rfbport $VNC_RAW_PORT >> $LOG_PATH 2>&1 &",
-        "for __airko_i in \$(seq 1 50); do pgrep -x x11vnc >/dev/null 2>&1 && break; sleep 0.1; done",
         // x11vnc 起不来时明确失败, 别让 websockify 独自撑着让用户看黑屏
         "pgrep -x x11vnc >/dev/null 2>&1 || { echo 'x11vnc did not start' >> $LOG_PATH; exit 1; }",
         vncWebFrontendStartLines(),

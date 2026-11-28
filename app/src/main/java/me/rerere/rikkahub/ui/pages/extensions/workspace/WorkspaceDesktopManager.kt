@@ -292,7 +292,8 @@ class WorkspaceDesktopManager internal constructor(
 
         // 已经在运行就不要重复启动：脚本开头的 stale sweep 会杀掉现有 Xvfb/fluxbox，
         // 两个并发的 start 会互相清场，表现为 WM 消失只剩灰屏。
-        if (awaitHttpState(plan.port, wantRunning = true, workspaceId = workspaceId)) {
+        // 这里只做一次快速探测：不能在启动前用 awaitHttpState 等满超时。
+        if (probeHttpPort(plan.port)) {
             warmUp(plan)
             return@launchAction null
         }

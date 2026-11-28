@@ -253,13 +253,13 @@ class WorkspaceDesktopCatalogTest {
     @Test
     fun `novnc install uses the distro package manager`() {
         val apk = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.NOVNC, WorkspacePackageManager.APK)!!
-        assertTrue(apk.installScript!!.contains("apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify"))
+        assertTrue(apk.installScript!!.contains("apk add --no-cache xvfb x11vnc fluxbox openbox xterm novnc websockify"))
 
         val apt = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.NOVNC, WorkspacePackageManager.APT)!!
         assertTrue(apt.installScript!!.contains("apt-get update"))
         assertTrue(
             apt.installScript!!.contains(
-                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm novnc websockify",
+                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox openbox xterm novnc websockify",
             ),
         )
 
