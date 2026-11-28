@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.recommend.RecommendIndexRepository
 import me.rerere.rikkahub.data.recommend.RecommendInstaller
 import me.rerere.rikkahub.data.recommend.RecommendSourceStore
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceResidentShellRunner
+import me.rerere.workspace.ProotRuntimeLibraries
 import me.rerere.workspace.ProotShellRunner
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
@@ -64,6 +65,7 @@ val repositoryModule = module {
         // 会话拿不到时退回原来的 proot 行为，见 WorkspaceResidentShellRunner 的类注释
         val prootShellRunner = ProotShellRunner(
             nativeLibraryDir = File(context.applicationInfo.nativeLibraryDir),
+            prootLibDir = ProotRuntimeLibraries.ensure(context),
         )
         WorkspaceManager(
             baseDir = File(context.filesDir, WorkspaceManager.BASE_DIR_NAME),

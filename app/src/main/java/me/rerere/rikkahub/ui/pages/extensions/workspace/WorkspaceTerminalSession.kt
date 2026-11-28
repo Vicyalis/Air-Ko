@@ -16,6 +16,7 @@ import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.workspace.ProotRuntimeLibraries
 import me.rerere.workspace.RootfsPatchOptions
 import me.rerere.workspace.RootfsPatcher
 import me.rerere.workspace.WorkspaceManager
@@ -113,6 +114,8 @@ internal fun createWorkspaceTerminalSession(
         // link2symlink 产物必须放在 rootfs 外面（linux 的兄弟目录），否则 Ubuntu 的
         // dpkg 备份硬链接会在 guest 里解析不到而报 ENOENT；见 ProotShellRunner 的说明。
         "PROOT_L2S_DIR=${File(workspaceDir, ".l2s").apply { mkdirs() }.absolutePath}",
+        // proot 5.x 的 libtalloc / libandroid-shmem（ProotRuntimeLibraries 释放）
+        "LD_LIBRARY_PATH=" + (ProotRuntimeLibraries.ensure(appContext)?.absolutePath ?: ""),
     )
 
     if (shellCompatibilityMode) {

@@ -376,11 +376,12 @@ class WorkspaceManager(
         for (dir in roots) {
             val root = dir.name
             if (!root.matches(ROOT_NAME_REGEX)) continue
-            // PRoot temp files
-            tempDir(root).let { if (it.exists()) it.deleteRecursively() }
-            // Rootfs /tmp and /var/tmp
-            File(linuxDir(root), "tmp").let { if (it.exists()) it.deleteRecursively() }
-            File(linuxDir(root), "var/tmp").let { if (it.exists()) it.deleteRecursively() }
+            // PRoot temp files（宿主目录，可以整个删掉再建）
+            tempDir(root).let { if (it.exists()) it.deleteRecursively(); it.mkdirs() }
+            // Rootfs /tmp 和 /var/tmp 只清内容，目录本身必须保留：
+            // 删掉目录会让 apt/dpkg、code-server、X11 在 guest 里直接遇到 "Directory nonexistent"。
+            clearDirContents(File(linuxDir(root), "tmp"))
+            clearDirContents(File(linuxDir(root), "var/tmp"))
             // socket 短路径运行目录 (残留的 wayland/X11 socket 会让下次启动连到死进程)
             runtimeDir(root)?.let { if (it.exists()) it.deleteRecursively() }
             // 旧的 link2symlink 目录曾放在 rootfs 内（会破坏 guest 的硬链接解析），启动时清掉；
@@ -388,6 +389,16 @@ class WorkspaceManager(
             // 在 App 进程重启后仍存活，这里绝不能删（删了运行中的登录/备份链接会全部断掉）。
             File(linuxDir(root), L2S_DIR_NAME).let { if (it.exists()) it.deleteRecursively() }
         }
+    }
+
+
+    /** 清空目录内容但保留目录本身；目录缺失时补建。 */
+    private fun clearDirContents(dir: File) {
+        if (!dir.isDirectory) {
+            dir.mkdirs()
+            return
+        }
+        dir.listFiles()?.forEach { child -> runCatching { child.deleteRecursively() } }
     }
 
     companion object {

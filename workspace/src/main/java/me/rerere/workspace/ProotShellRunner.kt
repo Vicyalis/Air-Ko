@@ -14,6 +14,8 @@ data class WorkspaceBindMount(
 class ProotShellRunner(
     private val nativeLibraryDir: File,
     private val patcher: RootfsPatcher = RootfsPatcher(),
+    // proot 5.1.107.102 的 libtalloc / libandroid-shmem，由 ProotRuntimeLibraries 释放
+    private val prootLibDir: File? = null,
 ) : WorkspaceShellRunner {
     /** rootfs 路径 -> 上次打补丁的时刻（nanoTime），避免每条命令都重写 /etc 下的补丁文件 */
     private val lastPatchAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -99,9 +101,14 @@ class ProotShellRunner(
             // 放在 workspace 目录（rootfs 的兄弟位置）才与 proot-distro / Termux 的布局一致。
             environment()["PROOT_L2S_DIR"] = File(context.linuxDir.parentFile ?: context.linuxDir, L2S_DIR_NAME)
                 .apply { mkdirs() }.absolutePath
-            // 宿主的 LD_* 不该泄漏进 proot 自身, 否则偶发 "CANNOT LINK EXECUTABLE"
+            // 宿主的 LD_* 不该泄漏进 proot 自身, 否则偶发 "CANNOT LINK EXECUTABLE";
+            // 但 proot 5.x 需要自己的 libtalloc/libandroid-shmem，指向释放目录。
             environment().remove("LD_PRELOAD")
-            environment().remove("LD_LIBRARY_PATH")
+            if (prootLibDir != null) {
+                environment()["LD_LIBRARY_PATH"] = prootLibDir.absolutePath
+            } else {
+                environment().remove("LD_LIBRARY_PATH")
+            }
         }
 
     private fun buildCommand(
