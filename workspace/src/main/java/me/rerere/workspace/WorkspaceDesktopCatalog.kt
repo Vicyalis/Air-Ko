@@ -604,8 +604,30 @@ object WorkspaceDesktopCatalog {
         "AIRKO_WS_EOF",
     )
 
+    /**
+     * noVNC 的 core/util/browser.js 顶层有一句 top-level await:
+     * supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport()
+     * 部分 Android WebView/Chrome 上 VideoDecoder 的 H.264 探测永远不会返回，
+     * 这个 await 会把整个 ES module 图卡住，noVNC 画布一直停在 Loading。
+     * 这些桌面默认不走 H.264，直接在启动前把探测改成 false。
+     */
+    private fun noVncDisableWebCodecsProbe(): String {
+        val paths = listOf(
+            "/usr/share/novnc/core/util/browser.js",
+            "/usr/share/webapps/novnc/core/util/browser.js",
+            "/root/.airko/novnc/core/util/browser.js",
+        )
+        return script(
+            *paths.map { path ->
+                "[ -f $path ] && sed 's/^supportsWebCodecsH264Decode = await .*/supportsWebCodecsH264Decode = false;/' " +
+                    "$path > $path.airko && mv $path.airko $path || true"
+            }.toTypedArray(),
+        )
+    }
+
     /** VNC 系方案共用的网页入口: 解析 noVNC 前端目录 -> 铺 websockify 包装 -> 6080 转 5900。 */
     private fun vncWebFrontendStartLines(): String = script(
+        noVncDisableWebCodecsProbe(),
         NOVNC_WEBROOT_RESOLVE,
         WEBSOCKIFY_FORK_WRAPPER,
         "nohup python3 \"\$HOME/.airko/airko-ws.py\" --web \"\$webroot\" 127.0.0.1:$PORT_NOVNC " +
@@ -625,14 +647,14 @@ object WorkspaceDesktopCatalog {
             WorkspacePackageManager.APK -> script(
                 "set -e",
                 "# xterm 让用户进桌面后有东西可点: 只有一个空窗口管理器的话看起来像坏了",
-                "apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify procps-ng",
+                "apk add --no-cache xvfb x11vnc fluxbox xterm novnc websockify procps-ng font-misc-misc",
             )
 
             WorkspacePackageManager.APT -> script(
                 "set -e",
                 "export DEBIAN_FRONTEND=noninteractive",
                 "apt-get update",
-                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm novnc websockify procps",
+                "apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm novnc websockify procps xfonts-base",
             )
 
             WorkspacePackageManager.PACMAN -> script(
@@ -645,7 +667,7 @@ object WorkspaceDesktopCatalog {
 
             WorkspacePackageManager.DNF -> script(
                 "set -e",
-                "dnf install -y xorg-x11-server-Xvfb x11vnc fluxbox xterm novnc python3-websockify procps-ng",
+                "dnf install -y xorg-x11-server-Xvfb x11vnc fluxbox xterm novnc python3-websockify procps-ng xorg-x11-fonts-misc",
             )
 
             WorkspacePackageManager.UNKNOWN -> unknownDistroScript("noVNC")

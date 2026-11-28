@@ -78,6 +78,10 @@ class AirKoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 仅 debug 包开启 WebView 远程调试：桌面/网页排障时可用 chrome://inspect 看控制台
+        if (BuildConfig.DEBUG) {
+            android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+        }
         applySavedAppLanguage(this)
         // 价格表很小，启动时读一次并常驻，聊天/统计里查价就不用碰 IO
         ModelPricing.load(this)
