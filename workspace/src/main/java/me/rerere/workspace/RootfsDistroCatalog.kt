@@ -262,8 +262,14 @@ object RootfsDistroCatalog {
         ),
     )
 
-    /** 展示顺序: 推荐项在最前 */
-    val entries: List<RootfsDistro> = listOf(alpine, ubuntu, debian, arch, fedora, nix)
+    /**
+     * 展示顺序: 推荐项在最前。
+     *
+     * Debian 暂不列入：官方 cloud 镜像的 nocloud tar.xz 里只有一个 3GB 的 disk.raw，
+     * 解出来没有 /etc/os-release，不是可用的 rootfs。等有稳定的 rootfs tarball 源再放回来；
+     * [ID_DEBIAN] 常量保留给旧数据/兼容代码。
+     */
+    val entries: List<RootfsDistro> = listOf(alpine, ubuntu, arch, fedora, nix)
 
     fun find(id: String): RootfsDistro? = entries.firstOrNull { it.id == id }
 

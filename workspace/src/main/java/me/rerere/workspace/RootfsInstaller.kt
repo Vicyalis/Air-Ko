@@ -56,6 +56,7 @@ class RootfsInstaller(
             val rootfsDir = extractOciIfPresent(stagingDir, tempDir, onProgress)
             // 先在 staging 里打完补丁，再原子换位：任何一步失败都不会碰到旧 rootfs
             patcher.patch(rootfsDir)
+            verifyLinuxRootfs(rootfsDir)
             swapIntoPlace(rootfsDir, linuxDir)
             onProgress(RootfsInstallProgress(stage = RootfsInstallStage.INSTALLED))
             installed = true
@@ -635,6 +636,24 @@ class RootfsInstaller(
             setReadable(permission and 0b100_000_000 != 0, true)
             setWritable(permission and 0b010_000_000 != 0, true)
             setExecutable(permission and 0b001_000_000 != 0, true)
+        }
+    }
+
+
+    /**
+     * 解压结果必须像一个 Linux rootfs，否则宁可明确失败也不要换上去。
+     *
+     * 典型反例：Debian cloud 的 "nocloud tar.xz" 实际是包含 disk.raw 的磁盘镜像 tar，
+     * 解包成功但没有 /etc/os-release；旧实现会把它当成功、把工作区标成 READY，
+     * 用户进终端才看到 "请先安装 Rootfs"。
+     */
+    private fun verifyLinuxRootfs(rootfsDir: File) {
+        val hasOsRelease = File(rootfsDir, "etc/os-release").isFile ||
+            File(rootfsDir, "usr/lib/os-release").isFile
+        val hasShell = File(rootfsDir, "bin/sh").exists() || File(rootfsDir, "bin/bash").exists()
+        require(hasOsRelease || hasShell) {
+            "压缩包不是可用的 Linux rootfs：解包后既没有 /etc/os-release 也没有 /bin/sh。" +
+                "请改用发行版的 rootfs tarball（不是磁盘镜像/cloud image）。"
         }
     }
 
