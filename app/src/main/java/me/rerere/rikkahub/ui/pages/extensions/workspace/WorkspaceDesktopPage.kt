@@ -473,7 +473,10 @@ private const val VNC_FIT_SCRIPT = "(function(){" +
     "if(s){var tb=document.getElementById('top_bar');" +
     "var top=tb?tb.getBoundingClientRect().height:0;" +
     "var sh=H-top;s.style.height=sh+'px';s.style.width=W+'px';s.style.flex='0 0 auto';" +
-    "for(var i=0;i<s.children.length;i++){var c=s.children[i];c.style.height=sh+'px';c.style.width=W+'px';}}" +
+    "for(var i=0;i<s.children.length;i++){var c=s.children[i];c.style.height=sh+'px';c.style.width=W+'px';}" +
+    "var cv=document.querySelector('canvas');" +
+    "if(cv){var cw=cv.width||1280,ch=cv.height||800,sc=W/cw;" +
+    "cv.style.width=W+'px';cv.style.height=(ch*sc)+'px';cv.style.maxWidth='100%';}}" +
     "window.dispatchEvent(new Event('resize'));" +
     "})()"
 
@@ -550,10 +553,11 @@ private fun DesktopWebView(
                 settings.loadWithOverviewMode = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
-                // VS Code 桌面端按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，字体巨大。
-                // 对 code-server 用 75% 初始缩放换来更接近桌面的布局（noVNC/Jupyter 保持原样）。
-                if (url.contains(":8081")) {
-                    setInitialScale(75)
+                // VS Code / JupyterLab 按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，
+                // 字体和工具栏巨大且横向溢出。对这两个桌面型 Web UI 用初始缩放换更完整的布局。
+                when {
+                    url.contains(":8081") -> setInitialScale(75)
+                    url.contains(":8888") -> setInitialScale(50)
                 }
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
