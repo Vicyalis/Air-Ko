@@ -672,6 +672,7 @@ object WorkspaceDesktopCatalog {
         WEBSOCKIFY_FORK_WRAPPER,
         "nohup python3 \"\$HOME/.airko/airko-ws.py\" --web \"\$webroot\" 127.0.0.1:$PORT_NOVNC " +
             "127.0.0.1:$VNC_RAW_PORT >> $LOG_PATH 2>&1 &",
+        "echo \$! > /tmp/airko-ws.pid",
     )
 
     /** noVNC 页面地址: autoconnect 免去手动点「连接」, resize=scale 让画面铺满 WebView。 */
@@ -916,7 +917,7 @@ object WorkspaceDesktopCatalog {
         "if ! dbus-send --system --dest=org.freedesktop.DBus --type=method_call --print-reply / " +
             "org.freedesktop.DBus.ListNames >/dev/null 2>&1; then",
         "  rm -f /run/dbus/system_bus_socket",
-        "  dbus-daemon --config-file=\"\$HOME/.airko/airko-system-bus.conf\" --fork >> $LOG_PATH 2>&1 || true",
+        "  dbus-daemon --config-file=\"\$HOME/.airko/airko-system-bus.conf\" --fork --print-pid > /tmp/airko-sysbus.pid 2>>$LOG_PATH || true",
         "fi",
         // 总线起不来 shell 必崩 (endSessionDialog -> AccountsService 连不上系统总线), 明确报错退出
         "if ! dbus-send --system --dest=org.freedesktop.DBus --type=method_call --print-reply / " +
@@ -928,10 +929,11 @@ object WorkspaceDesktopCatalog {
         "[ -n \"\$VNCBIN\" ] || { echo 'tigervnc server binary not found' >&2; exit 1; }",
         "nohup \"\$VNCBIN\" :1 -geometry 1280x800 -depth 24 -SecurityTypes None " +
             "-rfbport $VNC_RAW_PORT -localhost -AlwaysShared >> $LOG_PATH 2>&1 &",
+        "echo \$! > /tmp/airko-xvnc.pid",
         "for __airko_i in \$(seq 1 50); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done",
         "eval \"\$(dbus-launch --sh-syntax)\"",
         "echo \"\$DBUS_SESSION_BUS_PID\" > /tmp/airko-gnome-bus.pid",
-        "(export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1; nohup gnome-shell --x11 >> $LOG_PATH 2>&1 &)",
+        "(export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1; nohup gnome-shell --x11 >> $LOG_PATH 2>&1 & echo \$! > /tmp/airko-gnome-shell.pid)",
         // 等 shell 进程出现再判活（0.5s 沉降用于抓"起来即崩"），而不是固定 5s
         "for __airko_i in \$(seq 1 50); do pgrep -f -- 'gnome-shell --x11' >/dev/null 2>&1 && { sleep 0.5; break; }; sleep 0.1; done",
         // 起完就死要当失败报出去, 而不是让用户对着黑屏等端口探测超时
@@ -940,20 +942,18 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun gnomeStopScript(): String = script(
+        // 优先按启动时写下的 PID 精确停止: GNOME 的 gnome-shell/dbus-daemon 命令行里没有
+        // 工作区唯一标识, 全局 pkill 会把另一个工作区正在跑的桌面一起杀掉。
+        "for __airko_f in /tmp/airko-gnome-shell.pid /tmp/airko-gnome-bus.pid " +
+            "/tmp/airko-sysbus.pid /tmp/airko-xvnc.pid /tmp/airko-ws.pid; do",
+        "  [ -f \"\$__airko_f\" ] || continue",
+        "  kill -9 \"\$(cat \"\$__airko_f\")\" >/dev/null 2>&1 || true",
+        "  rm -f \"\$__airko_f\"",
+        "done",
+        // 兜底: pidfile 丢失时按本工作区专属端口清理（这两个值已被 planForWorkspace 替换成本工作区的）
         "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
-        "pkill -f -- 'gnome-shell' >/dev/null 2>&1 || true",
         "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
-        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
-        "[ -f /tmp/airko-gnome-bus.pid ] && kill -9 \"\$(cat /tmp/airko-gnome-bus.pid)\" >/dev/null 2>&1 || true",
-        // pidfile 每次启动都会被覆盖, 兜底杀掉上次崩溃留下的孤立 session bus (dbus-launch 起的都是这个命令行)
-        "pkill -f -- 'dbus-daemon --syslog' >/dev/null 2>&1 || true",
-        "pkill -f -- 'airko-system-bus.conf' >/dev/null 2>&1 || true",
-        *stopSweep(
-            listOf(
-                "airko-ws.py.*:6080", "gnome-shell", "-rfbport 5900", "-rfbport 5900",
-                "dbus-daemon --syslog", "airko-system-bus.conf",
-            ),
-        ).toTypedArray(),
+        *stopSweep(listOf("airko-ws.py.*:6080", "-rfbport 5900")).toTypedArray(),
     )
 
     // ---------------------------------------------------------------- Niri（Wayland + wayvnc）

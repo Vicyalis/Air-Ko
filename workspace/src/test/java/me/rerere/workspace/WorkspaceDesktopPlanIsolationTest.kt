@@ -63,6 +63,22 @@ class WorkspaceDesktopPlanIsolationTest {
         assertEquals(WorkspaceDesktopCatalog.PORT_CODE_SERVER, plan.port)
         assertEquals("http://127.0.0.1:8081/", plan.url)
     }
+
+    @Test
+    fun `gnome scripts stop by pidfile instead of global pkill`() {
+        val plan = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.GNOME, WorkspacePackageManager.APT)!!
+        val start = plan.startScript!!
+        val stop = plan.stopScript!!
+        assertTrue(start.contains("/tmp/airko-ws.pid"))
+        assertTrue(start.contains("/tmp/airko-xvnc.pid"))
+        assertTrue(start.contains("/tmp/airko-gnome-shell.pid"))
+        assertTrue(start.contains("/tmp/airko-sysbus.pid"))
+        assertTrue(stop.contains("/tmp/airko-gnome-shell.pid"))
+        assertFalse("stop 脚本不得全局杀 gnome-shell", stop.contains("pkill -f -- 'gnome-shell'"))
+        assertFalse("stop 脚本不得全局杀 dbus-daemon", stop.contains("dbus-daemon --syslog"))
+        // 端口占位符会在 planForWorkspace 里替换成本工作区端口
+        val iso = WorkspaceDesktopCatalog.planForWorkspace(plan, "ws")
+        assertFalse(iso.stopScript!!.contains("airko-ws.py.*:6080"))
+        assertFalse(iso.stopScript!!.contains("-rfbport 5900"))
+    }
 }
-
-

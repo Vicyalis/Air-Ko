@@ -304,8 +304,11 @@ class WorkspaceDesktopCatalogTest {
         assertTrue(gnome.startScript!!.contains("system bus is not reachable"))
         assertTrue(gnome.startScript!!.contains("dbus-launch --sh-syntax"))
         assertTrue(gnome.startScript!!.contains("-localhost"))
-        assertTrue(gnome.stopScript!!.contains("gnome-shell"))
-        assertTrue(gnome.stopScript!!.contains("airko-system-bus.conf"))
+        // stop 优先按 PID 文件精确停止, 不再全局 pkill gnome-shell/dbus-daemon
+        assertTrue(gnome.stopScript!!.contains("/tmp/airko-gnome-shell.pid"))
+        assertTrue(gnome.stopScript!!.contains("/tmp/airko-sysbus.pid"))
+        assertFalse(gnome.stopScript!!.contains("pkill -f -- 'gnome-shell'"))
+        assertFalse(gnome.stopScript!!.contains("dbus-daemon --syslog"))
 
         // Fedora/Arch 的 gnome-shell 已 >=49: 直接明确报错而不是白下一趟
         val gnomeDnf = WorkspaceDesktopCatalog.plan(WorkspaceDesktop.GNOME, WorkspacePackageManager.DNF)!!

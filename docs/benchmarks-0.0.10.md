@@ -119,3 +119,14 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - Wayland 桌面共享的 /tmp X socket 全局清理已移除（运行时目录已隔离），不再误删其他工作区的 socket。
 - 实测：GNOME 使用 /run/airko-618、Xvnc :68、web 6536 正常启动并在 WebView 渲染；
   停止一个 noVNC 工作区不再全局 pkill fluxbox/xterm。
+
+## 10. GNOME 多实例停止隔离（0.0.10）
+
+- 启动时把 Xvnc / gnome-shell / session bus / system bus / websockify 的 PID 写入 rootfs 内
+  /tmp/airko-*.pid（每个工作区 rootfs 独立，互不覆盖）；
+- 停止时优先按 PID 文件精确 kill，再按本工作区专属端口（planForWorkspace 替换后的
+  web/RFB 端口）兜底清理；
+- 移除全局 pkill gnome-shell / dbus-daemon --syslog / airko-system-bus.conf，避免停止一个
+  GNOME 工作区时杀掉另一个正在运行的 GNOME。
+- 真机验证：GNOME 启动后 5 个 pidfile 均写入（gnome-shell/xvnc/ws/gnome-bus/sysbus），
+  进程与端口正常；JVM 单测覆盖“启动写 pidfile、stop 不再全局 pkill”。
