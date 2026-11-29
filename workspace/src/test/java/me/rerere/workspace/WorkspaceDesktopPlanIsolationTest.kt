@@ -73,6 +73,9 @@ class WorkspaceDesktopPlanIsolationTest {
         assertTrue(start.contains("/tmp/airko-xvnc.pid"))
         assertTrue(start.contains("/tmp/airko-gnome-shell.pid"))
         assertTrue(start.contains("/tmp/airko-sysbus.pid"))
+        // 旧进程 SIGTERM 后要等待并 SIGKILL 兜底，避免新 Xvfb 撞 "Server is already active"
+        assertTrue(start.contains("pkill -9 -f"))
+        assertTrue(start.contains("pgrep -f --"))
         assertTrue(stop.contains("/tmp/airko-gnome-shell.pid"))
         assertFalse("stop 脚本不得全局杀 gnome-shell", stop.contains("pkill -f -- 'gnome-shell'"))
         assertFalse("stop 脚本不得全局杀 dbus-daemon", stop.contains("dbus-daemon --syslog"))

@@ -722,6 +722,13 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'x11vnc.*-rfbport 5900' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvfb :99' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvnc.*-rfbport 5900' >/dev/null 2>&1 || true",
+        // SIGTERM 之后要等旧进程真正退出：否则新 Xvfb 会撞上 "Server is already active"，
+        // x11vnc/websockify 也会撞端口，表现为「桌面没能启动（端口无响应）」。
+        "for __airko_i in \$(seq 1 50); do",
+        "  pgrep -f -- 'airko-ws.py.*:6080|x11vnc.*-rfbport 5900|Xvfb :99|Xvnc.*-rfbport 5900' > /dev/null 2>&1 || break",
+        "  sleep 0.1",
+        "done",
+        "pkill -9 -f -- 'airko-ws.py.*:6080|x11vnc.*-rfbport 5900|Xvfb :99|Xvnc.*-rfbport 5900' >/dev/null 2>&1 || true",
     )
 
     private fun novncStartScript(): String = script(
@@ -886,6 +893,7 @@ object WorkspaceDesktopCatalog {
         // 日志只在开头清一次, 后面全部追加 —— 否则 dbus 这类先启动的组件出错时,
         // 报错行会被之后 Xvnc 的 `> 日志` 截断冲掉, 排障时什么都看不到
         ": > $LOG_PATH",
+        staleDesktopSweep(),
         "export DISPLAY=:1",
         "export XDG_RUNTIME_DIR=/run",
         // 私有 system bus 不在默认 /run/dbus 时, dbus-send/gnome-shell 都靠这个环境变量找总线
@@ -1102,6 +1110,7 @@ object WorkspaceDesktopCatalog {
 
     private fun kdeStartScript(): String = script(
         ": > $LOG_PATH",
+        staleDesktopSweep(),
         "export DISPLAY=:1",
         "export XDG_RUNTIME_DIR=/run",
         "mkdir -p \"\$XDG_RUNTIME_DIR\" /tmp/.X11-unix",
@@ -1214,6 +1223,7 @@ object WorkspaceDesktopCatalog {
 
     private fun cinnamonStartScript(): String = script(
         ": > $LOG_PATH",
+        staleDesktopSweep(),
         "export DISPLAY=:1",
         "export XDG_RUNTIME_DIR=/run",
         "mkdir -p \"\$XDG_RUNTIME_DIR\" /tmp/.X11-unix",

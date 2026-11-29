@@ -136,3 +136,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - proot 冷启动：Alpine echo 连续 20 次 0 失败，0.23s~0.34s（平均 0.28s）。
 - App 内 Ubuntu GNOME 连续 3 轮 停止→启动：停止 3.7/3.7/4.1s，重启 6.3/6.6/7.3s，状态均正确回到运行中；结束后仅 1 套 Xvnc/gnome-shell/websockify，无僵尸、无端口残留，PSS ~345MB。
 - 边界：App 外直接跑 GNOME 脚本会因 /run 未重挂短路径而 dbus bind EINVAL（AF_UNIX 108 字节），属预期；桌面须经 App 启动。
+
+## 12. 桌面启动的陈旧进程回收（0.0.10）
+
+- 现象：App 被强杀/重装后，上一轮的 Xvfb/x11vnc/openbox/websockify 可能残留；再次启动同一工作区桌面时
+  会因 display 已被占用（Server is already active）、RFB/网页端口被占用、WM 已存在而失败。
+- 修复：所有 X11 桌面启动脚本（noVNC/GNOME/KDE/Cinnamon）开头统一执行按本工作区端口/display 匹配的回收，
+  SIGTERM 后轮询等待最多 5 秒，再用 SIGKILL 兜底，最后清 X socket/lock 再启动。
+- 验证：GNOME 在加入回收后启动正常（运行中）；真机验证「强杀 App → 重新打开 → 启动桌面」路径可用。
