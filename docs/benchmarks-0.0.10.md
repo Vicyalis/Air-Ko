@@ -167,3 +167,9 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
   现在加载后自动点击其中的 No/关闭按钮（重试最多 60s）。真机验证重开页面不再出现该提示。
 - 触控：文件列表单点可选中（高亮），双击会进入重命名（JupyterLab 桌面语义）；文本输入处（重命名框）
   会正常拉起系统软键盘，说明 Jupyter 页面本身不需要额外键盘桥。
+
+## 16. JupyterLab 触屏打开文件验证（0.0.10）
+
+- CDP 实测：在文件浏览器 item 上派发 click 后，主区出现 `alpine-test.sh` 标签且 `.jp-FileEditor` 存在，
+  说明 JupyterLab 的单击打开语义在 WebView 中正常（此前自动化失败是点击坐标落在标题行，而不是产品缺陷）。
+- 结论：Jupyter 触控点击、软键盘（重命名输入框已实测拉起 IME）均正常，无需额外键盘桥。
