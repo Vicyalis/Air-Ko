@@ -465,6 +465,18 @@ private fun DesktopPlaceholder(
     }
 }
 
+private const val JUPYTER_FIT_SCRIPT =
+    "(function(){var H=window.innerHeight;" +
+        "var h=document.documentElement,b=document.body;" +
+        "if(h){h.style.height=H+'px';h.style.minHeight=H+'px';}" +
+        "if(b){b.style.height=H+'px';b.style.minHeight=H+'px';}" +
+        "var s=document.getElementById('airko-jupyter-fit');" +
+        "if(!s){s=document.createElement('style');s.id='airko-jupyter-fit';document.head.appendChild(s);}" +
+        "s.textContent='html,body{height:'+H+'px!important;min-height:'+H+'px!important} " +
+        ".jp-LabShell{height:'+H+'px!important;width:100%!important}';" +
+        "window.dispatchEvent(new Event('resize'));" +
+        "})()"
+
 private const val VNC_FIT_SCRIPT = "(function(){" +
     "var H=window.innerHeight,W=window.innerWidth;" +
     "var h=document.documentElement,b=document.body;" +
@@ -527,6 +539,13 @@ private fun DesktopWebView(
                     view?.evaluateJavascript(VNC_FIT_SCRIPT, null)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 1200)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 3500)
+                } else if (url?.contains(":8888") == true) {
+                    // JupyterLab 的布局宿主 .jp-LabShell 是 absolute + Lumino 写死的 height；
+                    // WebView 里 html/body 高度为 0 时 shell 只有 ~217px，页面下半屏是灰的。
+                    // 按 innerHeight 撑满 html/body 并强制 shell 高度，再触发 resize。
+                    view?.evaluateJavascript(JUPYTER_FIT_SCRIPT, null)
+                    view?.postDelayed({ view.evaluateJavascript(JUPYTER_FIT_SCRIPT, null) }, 1200)
+                    view?.postDelayed({ view.evaluateJavascript(JUPYTER_FIT_SCRIPT, null) }, 3500)
                 }
             }
 

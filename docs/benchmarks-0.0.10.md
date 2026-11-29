@@ -76,7 +76,7 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 
 - Debian 官方 cloud 镜像 `nocloud` 实际是包含 `disk.raw` 的磁盘镜像 tar，无法作为 rootfs 使用；Debian 暂不在可选发行版里；
 - GNOME 桌面尚未在本周期内完成安装/启动验证；
-- JupyterLab 在 WebView 里纵向填充仍不完整（内容集中在上半屏），后续继续优化；
+- JupyterLab 在 WebView 里纵向填充：已修复（按 innerHeight 撑满 html/body，并强制 .jp-LabShell 高度 + 触发 resize，真机验证整屏填充）；
 - UI 自动化测试中 Compose 按钮偶发需要长按才能触发，属于测试脚本问题，不影响真实触摸。
 
 ## 6. 后续优化方向
