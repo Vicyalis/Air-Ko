@@ -130,3 +130,9 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
   GNOME 工作区时杀掉另一个正在运行的 GNOME。
 - 真机验证：GNOME 启动后 5 个 pidfile 均写入（gnome-shell/xvnc/ws/gnome-bus/sysbus），
   进程与端口正常；JVM 单测覆盖“启动写 pidfile、stop 不再全局 pkill”。
+
+## 11. 长稳回归（0.0.10）
+
+- proot 冷启动：Alpine echo 连续 20 次 0 失败，0.23s~0.34s（平均 0.28s）。
+- App 内 Ubuntu GNOME 连续 3 轮 停止→启动：停止 3.7/3.7/4.1s，重启 6.3/6.6/7.3s，状态均正确回到运行中；结束后仅 1 套 Xvnc/gnome-shell/websockify，无僵尸、无端口残留，PSS ~345MB。
+- 边界：App 外直接跑 GNOME 脚本会因 /run 未重挂短路径而 dbus bind EINVAL（AF_UNIX 108 字节），属预期；桌面须经 App 启动。
