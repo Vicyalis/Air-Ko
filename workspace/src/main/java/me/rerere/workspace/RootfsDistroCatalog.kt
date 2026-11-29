@@ -171,23 +171,25 @@ object RootfsDistroCatalog {
         ),
     )
 
-    // Debian 官方没有提供 lxc-images/debuerreotype 那样的静态 rootfs 地址(路径带时间戳或已 404),
-    // 这里用 cloud 镜像的 nocloud 变体: 地址稳定、可直接解包, 但包含内核, 体积约为 Alpine 的 60 倍。
+    // Debian 官方 cloud 的 nocloud 变体实际是含 disk.raw 的磁盘镜像 tar，不能当 rootfs 用。
+    // 改用 LXC 官方镜像站的静态 rootfs（已解包好、含 /etc/os-release、约 95MB）。
+    // 路径带构建时间戳；镜像站会滚动更新，过期后到 BROWSE 链接换一个日期即可。
     private val debian = RootfsDistro(
         id = ID_DEBIAN,
         name = "Debian 12 (bookworm)",
-        sizeHintBytes = 247_150_864L,
+        sizeHintBytes = 95_005_828L,
         recommended = false,
         archMap = DEBIAN_ARCH,
         sources = listOf(
             RootfsDistroSource(
                 RootfsMirror.OFFICIAL,
-                "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-nocloud-$ARCH_PLACEHOLDER.tar.xz",
+                "https://images.linuxcontainers.org/images/debian/bookworm/$ARCH_PLACEHOLDER/default/" +
+                    "20261118_05:24/rootfs.tar.xz",
             ),
         ),
         links = listOf(
             RootfsDistroLink(RootfsLinkKind.WEBSITE, "https://www.debian.org/"),
-            RootfsDistroLink(RootfsLinkKind.BROWSE, "https://cloud.debian.org/images/cloud/bookworm/latest/"),
+            RootfsDistroLink(RootfsLinkKind.BROWSE, "https://images.linuxcontainers.org/images/debian/bookworm/"),
         ),
     )
 
@@ -265,11 +267,10 @@ object RootfsDistroCatalog {
     /**
      * 展示顺序: 推荐项在最前。
      *
-     * Debian 暂不列入：官方 cloud 镜像的 nocloud tar.xz 里只有一个 3GB 的 disk.raw，
-     * 解出来没有 /etc/os-release，不是可用的 rootfs。等有稳定的 rootfs tarball 源再放回来；
-     * [ID_DEBIAN] 常量保留给旧数据/兼容代码。
+     * Debian 12 使用 LXC 官方镜像站的静态 rootfs（避免 cloud nocloud 磁盘镜像问题）；
+     * 镜像带构建时间戳，过期时在 BROWSE 链接里换最新日期即可。
      */
-    val entries: List<RootfsDistro> = listOf(alpine, ubuntu, arch, fedora, nix)
+    val entries: List<RootfsDistro> = listOf(alpine, ubuntu, debian, arch, fedora, nix)
 
     fun find(id: String): RootfsDistro? = entries.firstOrNull { it.id == id }
 
