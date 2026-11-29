@@ -137,6 +137,14 @@ class ProotShellRunner(
             "${context.filesDir.absolutePath}:$WORKSPACE_DIR",
         )
 
+        // link2symlink 的替身文件放在 <workspace>/.l2s，proot 写入的是宿主机绝对路径。
+        // 不把 workspace 根按同一绝对路径挂回 guest 时，dpkg 解包带硬链接的包（如 perl-base
+        // 升级）会对 .dpkg-new 报 ENOENT，导致 GNOME 等大型 apt 安装失败。
+        context.linuxDir.parentFile?.let { workspaceRoot ->
+            command += "-b"
+            command += "${workspaceRoot.absolutePath}:${workspaceRoot.absolutePath}"
+        }
+
         context.bindMounts.forEach { mount ->
             if (mount.source.exists()) {
                 command += "-b"

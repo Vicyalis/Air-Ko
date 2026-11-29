@@ -77,6 +77,10 @@ internal fun createWorkspaceTerminalSession(
         WORKSPACE_DIR,
         "-b",
         "${filesDir.absolutePath}:$WORKSPACE_DIR",
+        // L2S 替身文件写在 <workspace>/.l2s（宿主机绝对路径）；把 workspace 根按同一
+        // 绝对路径挂回 guest，dpkg 解包硬链接（perl-base 升级等）才不会 ENOENT。
+        "-b",
+        "${workspaceDir.absolutePath}:${workspaceDir.absolutePath}",
         "-b",
         "${skillsDir.absolutePath}:$SKILLS_DIR",
         "-b",
