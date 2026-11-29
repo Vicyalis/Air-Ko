@@ -1,13 +1,19 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -622,6 +628,43 @@ private fun DesktopWebView(
     val currentOnLoadFailed by rememberUpdatedState(onLoadFailed)
     val currentOnExternalUrl by rememberUpdatedState(onExternalUrl)
 
+    // 网页里的 <input type=file>（VS Code 上传文件、Jupyter 上传 notebook）默认没有处理器，
+    // 点上传按钮毫无反应；这里桥到系统文件选择器，选完把 Uri 交给 WebView。
+    var fileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val callback = fileChooserCallback
+        fileChooserCallback = null
+        callback?.onReceiveValue(
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data),
+        )
+    }
+    val chromeClient = remember(fileChooserLauncher) {
+        object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "*/*"
+                }
+                return try {
+                    fileChooserLauncher.launch(intent)
+                    android.util.Log.i("AirKoDesktop", "file chooser launched: " + intent)
+                    true
+                } catch (e: Exception) {
+                    android.util.Log.w("AirKoDesktop", "file chooser launch failed", e)
+                    fileChooserCallback = null
+                    false
+                }
+            }
+        }
+    }
+
     val client = remember {
         object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -695,6 +738,7 @@ private fun DesktopWebView(
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 webViewClient = client
+                webChromeClient = chromeClient
                 loadUrl(url)
             }
         },

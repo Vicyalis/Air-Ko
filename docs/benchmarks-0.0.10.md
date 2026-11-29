@@ -173,3 +173,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - CDP 实测：在文件浏览器 item 上派发 click 后，主区出现 `alpine-test.sh` 标签且 `.jp-FileEditor` 存在，
   说明 JupyterLab 的单击打开语义在 WebView 中正常（此前自动化失败是点击坐标落在标题行，而不是产品缺陷）。
 - 结论：Jupyter 触控点击、软键盘（重命名输入框已实测拉起 IME）均正常，无需额外键盘桥。
+
+## 17. 桌面上传/文件选择（0.0.10）
+
+- 问题：桌面 WebView 没有 WebChromeClient.onShowFileChooser，code-server / JupyterLab 里的
+  <input type=file>（上传文件、导入 notebook）点了没反应。
+- 修复：DesktopWebView 增加 WebChromeClient + ActivityResultLauncher，点击文件选择时拉起系统
+  DocumentsUI，选完把 Uri 回填给网页；真机验证：注入 file input 点「选择文件」后 AirKoDesktop 日志
+  出现 file chooser launched，topResumedActivity 变为 documentsui PickActivity。
