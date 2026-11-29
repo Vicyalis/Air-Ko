@@ -1925,4 +1925,10 @@
   <string name="wp5_desktop_download_mirror">下載加速前綴</string>
   <string name="wp5_desktop_download_mirror_desc">選填。GitHub 慢或不通時填一個鏡像前綴，例如 https://gh-proxy.com/</string>
   <string name="wp5_desktop_code_server_version">code-server 版本</string>
+    <string name="desktop_keyboard_input">鍵盤輸入</string>
+    <string name="desktop_keyboard_title">傳送鍵盤輸入</string>
+    <string name="desktop_keyboard_hint">要輸入到桌面的文字</string>
+    <string name="desktop_keyboard_send">傳送</string>
+    <string name="desktop_keyboard_send_enter">傳送並按 Enter</string>
+    <string name="desktop_keyboard_cancel">取消</string>
 </resources>

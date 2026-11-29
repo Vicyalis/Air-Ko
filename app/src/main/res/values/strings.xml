@@ -2154,4 +2154,10 @@
   <string name="ssh_host_tunnel_open">Open tunnel</string>
   <string name="linux_storage_page_folder_hint_title">Shared folder</string>
   <string name="linux_storage_page_folder_hint">This folder is mounted as /workspace inside the built-in Linux; files uploaded here are visible to the AI and terminal immediately.</string>
+    <string name="desktop_keyboard_input">Keyboard input</string>
+    <string name="desktop_keyboard_title">Send keyboard input</string>
+    <string name="desktop_keyboard_hint">Text to type in the desktop</string>
+    <string name="desktop_keyboard_send">Send</string>
+    <string name="desktop_keyboard_send_enter">Send + Enter</string>
+    <string name="desktop_keyboard_cancel">Cancel</string>
 </resources>

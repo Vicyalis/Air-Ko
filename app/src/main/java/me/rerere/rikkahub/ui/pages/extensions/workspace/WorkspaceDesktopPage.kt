@@ -26,16 +26,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +67,7 @@ import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ComputerDesk01
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.Fullscreen
+import me.rerere.hugeicons.stroke.Keyboard
 import me.rerere.hugeicons.stroke.Minimize01
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Refresh01
@@ -73,6 +77,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
+import org.json.JSONObject
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.getActivity
 import me.rerere.ui.toast.ToastType
@@ -154,6 +159,21 @@ fun WorkspaceDesktopPage(id: String, conversationId: String = "") {
     }
 
     val webUrl = state.plan?.url?.takeIf { state.loaded && state.running }
+    val isVncDesktop = webUrl?.contains("vnc_lite.html") == true
+    var keyboardVisible by remember(id) { mutableStateOf(false) }
+    var keyboardText by remember(id) { mutableStateOf("") }
+    fun sendKeyboardInput(withEnter: Boolean) {
+        val view = webView ?: return
+        // noVNC 的 Keyboard 监听挂在 canvas 上，且不校验 isTrusted；把文字在 canvas 上
+        // 合成 keydown/keyup 才能真正送到远端（document 上派发不会冒泡到 canvas）。
+        val payload = JSONObject.quote(keyboardText)
+        view.evaluateJavascript(
+            "window.__airkoSendText && window.__airkoSendText(" + payload + ", " + withEnter + ")",
+            null,
+        )
+        keyboardText = ""
+        keyboardVisible = false
+    }
 
     Scaffold(
         topBar = {
@@ -331,6 +351,52 @@ fun WorkspaceDesktopPage(id: String, conversationId: String = "") {
                         .fillMaxHeight(0.62f),
                 )
             }
+
+            // noVNC 桌面没有可聚焦的输入框，软键盘打不出字：给一个键盘按钮 + 文本框桥接
+            if (isVncDesktop) {
+                FilledTonalIconButton(
+                    onClick = { keyboardVisible = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                ) {
+                    Icon(
+                        HugeIcons.Keyboard,
+                        contentDescription = stringResource(R.string.desktop_keyboard_input),
+                    )
+                }
+            }
+
+            if (keyboardVisible) {
+                AlertDialog(
+                    onDismissRequest = { keyboardVisible = false },
+                    title = { Text(stringResource(R.string.desktop_keyboard_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = keyboardText,
+                                onValueChange = { keyboardText = it },
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.desktop_keyboard_hint)) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(onClick = { sendKeyboardInput(withEnter = false) }) {
+                                    Text(stringResource(R.string.desktop_keyboard_send))
+                                }
+                                FilledTonalButton(onClick = { sendKeyboardInput(withEnter = true) }) {
+                                    Text(stringResource(R.string.desktop_keyboard_send_enter))
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { keyboardVisible = false }) {
+                            Text(stringResource(R.string.desktop_keyboard_cancel))
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -477,6 +543,33 @@ private const val JUPYTER_FIT_SCRIPT =
         "window.dispatchEvent(new Event('resize'));" +
         "})()"
 
+/**
+ * noVNC 页面的软键盘桥：WebView 里没有可聚焦的输入元素，Android 软键盘打不出字。
+ * 把文字在 noVNC 的 canvas 上合成 keydown/keyup（其 Keyboard 处理器挂在 canvas，
+ * 且不检查 isTrusted），这样键盘输入能真正送到远端桌面。
+ */
+private const val VNC_KEYBOARD_SCRIPT =
+    "(function(){" +
+        "if(window.__airkoSendText)return;" +
+        "function cv(){return document.querySelector('#screen canvas')||document.querySelector('canvas');}" +
+        "function dispatchKey(c, code, keyCode, key, shift){" +
+        "var o={key:key,code:code,keyCode:keyCode,which:keyCode,shiftKey:!!shift,bubbles:true,cancelable:true};" +
+        "c.dispatchEvent(new KeyboardEvent('keydown',o));c.dispatchEvent(new KeyboardEvent('keyup',o));}" +
+        "function codeFor(ch){" +
+        "if(ch>='a'&&ch<='z')return ['Key'+ch.toUpperCase(),65+(ch.charCodeAt(0)-97),ch,false];" +
+        "if(ch>='A'&&ch<='Z')return ['Key'+ch,65+(ch.charCodeAt(0)-65),ch,true];" +
+        "if(ch>='0'&&ch<='9')return ['Digit'+ch,48+(ch.charCodeAt(0)-48),ch,false];" +
+        "if(ch===' ')return ['Space',32,' ',false];" +
+        "var m={'.':['Period',190],',':['Comma',188],'/':['Slash',191],'-':['Minus',189],'=':['Equal',187],';':['Semicolon',186],'[':['BracketLeft',219],']':['BracketRight',221],'\\\\':['Backslash',220]};" +
+        "if(m[ch])return [m[ch][0],m[ch][1],ch,false];return null;}" +
+        "window.__airkoSendText=function(text,enter){" +
+        "var c=cv();if(!c)return false;c.focus();" +
+        "for(var i=0;i<text.length;i++){var ch=text[i];" +
+        "if(ch==='\\n'||ch==='\\r'){dispatchKey(c,'Enter',13,'Enter',false);continue;}" +
+        "var k=codeFor(ch);if(k)dispatchKey(c,k[0],k[1],k[2],k[3]);}" +
+        "if(enter)dispatchKey(c,'Enter',13,'Enter',false);return true;};" +
+        "})()"
+
 private const val VNC_FIT_SCRIPT = "(function(){" +
     "var H=window.innerHeight,W=window.innerWidth;" +
     "var h=document.documentElement,b=document.body;" +
@@ -536,6 +629,7 @@ private fun DesktopWebView(
                 // #screen 高度 0 + overflow hidden 会把 canvas 整个裁掉（页面只剩底色）。
                 // 用 innerHeight 显式给 html/body/#screen 及其子容器设置像素高度，再触发 resize。
                 if (url?.contains("vnc_lite.html") == true) {
+                    view?.evaluateJavascript(VNC_KEYBOARD_SCRIPT, null)
                     view?.evaluateJavascript(VNC_FIT_SCRIPT, null)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 1200)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 3500)

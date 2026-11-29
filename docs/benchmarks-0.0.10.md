@@ -144,3 +144,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 修复：所有 X11 桌面启动脚本（noVNC/GNOME/KDE/Cinnamon）开头统一执行按本工作区端口/display 匹配的回收，
   SIGTERM 后轮询等待最多 5 秒，再用 SIGKILL 兜底，最后清 X socket/lock 再启动。
 - 验证：GNOME 在加入回收后启动正常（运行中）；真机验证「强杀 App → 重新打开 → 启动桌面」路径可用。
+
+## 13. noVNC 桌面软键盘输入（0.0.10）
+
+- 问题：vnc_lite.html 没有可聚焦输入框，Android 软键盘在 WebView 里打不出字；
+  document 上派发 KeyboardEvent 也不会冒泡到 canvas，noVNC 收不到。
+- 方案：VNC 桌面页右下角新增键盘按钮，弹出文本框；确认后在 noVNC 的 canvas 上
+  合成 keydown/keyup（noVNC Keyboard 挂在 canvas 且不校验 isTrusted），支持字母/数字/空格/常用标点/回车。
+- 验证：真机 App 内输入 `echo native` + 回车，xterm 回显并输出 `native`，命令执行成功。

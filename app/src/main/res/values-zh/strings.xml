@@ -2156,4 +2156,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ssh_host_tunnel_open">打开隧道</string>
   <string name="linux_storage_page_folder_hint_title">共享文件夹</string>
   <string name="linux_storage_page_folder_hint">这个文件夹在内置 Linux 里挂载为 /workspace，上传的文件 AI 和终端立刻就能看到。</string>
+    <string name="desktop_keyboard_input">键盘输入</string>
+    <string name="desktop_keyboard_title">发送键盘输入</string>
+    <string name="desktop_keyboard_hint">要输入到桌面的文字</string>
+    <string name="desktop_keyboard_send">发送</string>
+    <string name="desktop_keyboard_send_enter">发送并回车</string>
+    <string name="desktop_keyboard_cancel">取消</string>
 </resources>
