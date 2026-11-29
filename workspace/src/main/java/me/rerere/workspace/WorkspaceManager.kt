@@ -356,6 +356,10 @@ class WorkspaceManager(
                 File(dir, "cmdline").readBytes().toString(Charsets.UTF_8).trimEnd('\u0000')
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: continue
             if (!cmdline.contains(PROOT_EXEC_NAME)) continue
+            // 桌面会话是"发射后不管"的常驻 proot（启动时没有 --kill-on-exit），
+            // App 重启后它们仍在为 WebView 提供 X/VNC 服务，不能当成孤儿清掉；
+            // 否则 GNOME/Xvnc/gnome-shell 会被连带杀掉，桌面表现为"重启 App 后自动停止"。
+            if (!cmdline.contains("--kill-on-exit")) continue
             val ownerUid = runCatching {
                 File(dir, "status").readLines()
                     .firstOrNull { it.startsWith("Uid:") }
