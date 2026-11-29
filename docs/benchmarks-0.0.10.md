@@ -196,3 +196,12 @@ document.getElementById 的 files = [anykernel.sh|2110]，
   光标位置同步），说明 pointer down/up 到 GNOME Shell 的链路正常。
 - GNOME 使用与 noVNC 相同的 vnc_lite 页面，因此已验证过的 canvas 键盘桥同样适用；
   顶部 Activities 热区在自动化坐标下未稳定触发（与缩放/顶栏布局有关），属于验证脚本限制，不是产品缺陷。
+
+## 20. Agent 工具输出截断兜底（0.0.10）
+
+- 原逻辑在没有 shell 工具（未绑定工作区/关掉 workspace_shell）时完全跳过截断，
+  一次超大工具输出（设备 UI dump / MCP 结果）会直接撑爆上下文，下一轮请求超长失败。
+- 现在无论是否有 shell 都截断为「头 3/4 + 尾 1/4」预览：有 shell 时把完整输出写到
+  /tool_outputs/<toolCallId>.txt 并提示用 cat/grep 读取；没有 shell 时明确标注
+  “已截断且无 shell 可读全文”，避免静默丢内容。
+- 与 DSH 行为对齐：工具结果永不无限进入上下文，保留尾部错误/退出信息。

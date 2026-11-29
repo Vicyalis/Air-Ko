@@ -649,7 +649,7 @@ class GenerationLoop(
         val nonTextParts = output.filter { it !is UIMessagePart.Text }
         val totalChars = textParts.sumOf { it.text.length }
 
-        if (totalChars <= limitChars || !hasShellAccess) return output
+        if (totalChars <= limitChars) return output
 
         Log.i(TAG, "maybeTruncateToolOutput: truncating tool $toolCallId output ($totalChars chars)")
 
@@ -663,17 +663,26 @@ class GenerationLoop(
             append(fullText.takeLast(tailChars))
         }
 
-        val fileName = "${toolCallId}.txt"
-        val outputDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
-        File(outputDir, fileName).writeText(fullText)
+        val savedFileName = if (hasShellAccess) {
+            val fileName = toolCallId + ".txt"
+            val outputDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
+            File(outputDir, fileName).writeText(fullText)
+            fileName
+        } else {
+            null
+        }
 
         return listOf(
             UIMessagePart.Text(
                 buildString {
-                    appendLine("[Tool output truncated: $totalChars characters total]")
-                    appendLine("Full output saved to: /tool_outputs/$fileName")
-                    appendLine("Use shell to read: `cat /tool_outputs/$fileName`")
-                    appendLine("Use shell to search: `grep \"pattern\" /tool_outputs/$fileName`")
+                    appendLine("[Tool output truncated: " + totalChars + " characters total]")
+                    if (savedFileName != null) {
+                        appendLine("Full output saved to: /tool_outputs/" + savedFileName)
+                        appendLine("Use shell to read: cat /tool_outputs/" + savedFileName)
+                        appendLine("Use shell to search: grep in /tool_outputs/" + savedFileName)
+                    } else {
+                        appendLine("Truncated because this conversation has no shell tool to read the full output.")
+                    }
                     appendLine()
                     append(preview)
                 }
