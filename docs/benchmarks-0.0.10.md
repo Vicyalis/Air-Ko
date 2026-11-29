@@ -181,3 +181,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 修复：DesktopWebView 增加 WebChromeClient + ActivityResultLauncher，点击文件选择时拉起系统
   DocumentsUI，选完把 Uri 回填给网页；真机验证：注入 file input 点「选择文件」后 AirKoDesktop 日志
   出现 file chooser launched，topResumedActivity 变为 documentsui PickActivity。
+
+## 18. 网页文件选择完整回填验证（0.0.10）
+
+- 在 Jupyter 页面注入可见 <input type=file>，真实点击「选择文件」→ 系统 DocumentsUI 打开
+  （AirKoDesktop 日志 file chooser launched）；
+- 在 picker 中选中 anykernel.sh 后返回 App，页面内 input.files 读到 
+document.getElementById 的 files = [anykernel.sh|2110]，
+  说明 Uri 已正确回填给 WebView：code-server / JupyterLab 的上传功能可用。
