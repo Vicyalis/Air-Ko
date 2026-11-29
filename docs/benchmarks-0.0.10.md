@@ -101,3 +101,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 两个 GNOME 实例仍共享 dbus/session，建议同时只跑一个 GNOME；
 - 两个 noVNC(Openbox) 工作区的 stop 脚本仍会全局 pkill fluxbox/xterm；
 - Wayland 系（Niri/Hyprland）共享 /run 运行时目录。
+
+## 8. Agent / LLM 调用优化
+
+- 上下文按 token 预算裁剪（limitContextByTokens，保留 checkpoint），maxSteps 可配 8~128，工具输出上限可配；
+- HTTP 429/503 读取 Retry-After 并退避（上限 60s）；
+- 只读工具并行执行：Tool 新增 concurrencySafe 标记，search_web / scrape_web / workspace_read_file /
+  ssh_read_file / ssh_list_dir / ssh_list_hosts / recent_chats / conversation_search / conversation_read
+  同轮多调用时并行执行；写文件、shell、设备操作仍严格串行，避免副作用竞争。

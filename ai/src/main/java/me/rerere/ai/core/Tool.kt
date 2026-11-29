@@ -15,6 +15,8 @@ data class Tool(
     val parameters: () -> InputSchema? = { null },
     val systemPrompt: (model: Model, messages: List<UIMessage>) -> String = { _, _ -> "" },
     val needsApproval: (JsonElement) -> Boolean = { false },
+    /** 只读、无副作用的工具可与其他并发安全工具并行执行，降低多工具 Agent 的串行等待 */
+    val concurrencySafe: Boolean = false,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 

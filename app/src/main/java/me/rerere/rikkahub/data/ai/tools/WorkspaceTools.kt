@@ -80,6 +80,7 @@ private fun createReadFileTool(
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_read_file",
+    concurrencySafe = true,
     description = """
         Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs.
         Use /workspace for the workspace files area.

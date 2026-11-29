@@ -61,6 +61,7 @@ fun createSshTools(
     return listOf(
         Tool(
             name = "ssh_list_hosts",
+    concurrencySafe = true,
             description = """
                 List the remote SSH hosts saved by the user. Each item shows id, name, address,
                 whether its host key is trusted, and the default working directory.
@@ -131,6 +132,7 @@ fun createSshTools(
         ),
         Tool(
             name = "ssh_read_file",
+    concurrencySafe = true,
             description = """
                 Read a text file from a saved SSH host over SFTP. Maximum 512 KiB.
                 Use absolute paths, or paths relative to the host working directory.
@@ -213,6 +215,7 @@ fun createSshTools(
         ),
         Tool(
             name = "ssh_list_dir",
+    concurrencySafe = true,
             description = """
                 List a directory on a saved SSH host over SFTP. Returns name, type (file/directory)
                 and size. Use absolute paths or paths relative to the host working directory.

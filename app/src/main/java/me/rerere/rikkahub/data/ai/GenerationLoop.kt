@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -283,10 +286,10 @@ class GenerationLoop(
 
             // Handle tools (execute approved tools, handle denied tools)
             val executedTools = arrayListOf<UIMessagePart.Tool>()
+            val executableTools = arrayListOf<UIMessagePart.Tool>()
             toolsToProcess.forEach { tool ->
                 when (tool.approvalState) {
                     is ToolApprovalState.Denied -> {
-                        // Tool was denied by user
                         val reason = (tool.approvalState as ToolApprovalState.Denied).reason
                         executedTools += tool.copy(
                             output = listOf(
@@ -295,7 +298,7 @@ class GenerationLoop(
                                         buildJsonObject {
                                             put(
                                                 "error",
-                                                JsonPrimitive("Tool execution denied by user. Reason: ${reason.ifBlank { "No reason provided" }}")
+                                                JsonPrimitive("Tool execution denied by user. Reason: " + (reason.ifBlank { "No reason provided" }))
                                             )
                                         }
                                     )
@@ -305,55 +308,60 @@ class GenerationLoop(
                     }
 
                     is ToolApprovalState.Answered -> {
-                        // Tool was answered by user (e.g., ask_user tool)
                         val answer = (tool.approvalState as ToolApprovalState.Answered).answer
-                        executedTools += tool.copy(
-                            output = listOf(
-                                UIMessagePart.Text(answer)
+                        executedTools += tool.copy(output = listOf(UIMessagePart.Text(answer)))
+                    }
+
+                    is ToolApprovalState.Pending -> Unit
+
+                    else -> executableTools += tool
+                }
+            }
+
+            val hasShellAccess = tools.any { it.name == "workspace_shell" }
+            suspend fun executeToolPart(part: UIMessagePart.Tool): UIMessagePart.Tool = try {
+                val toolDef = tools.find { def -> def.name == part.toolName }
+                    ?: error("Tool " + part.toolName + " not found")
+                val args = runCatching {
+                    json.parseToJsonElement(part.input.ifBlank { "{}" })
+                }.getOrElse {
+                    error("Invalid tool arguments JSON for " + part.toolName + ": " + it.message)
+                }
+                Log.i(TAG, "generateText: executing tool " + toolDef.name + " with args: " + args)
+                val result = toolDef.execute(args)
+                part.copy(output = maybeTruncateToolOutput(part, result, hasShellAccess, toolOutputLimit))
+            } catch (it: CancellationException) {
+                throw it
+            } catch (it: Throwable) {
+                it.printStackTrace()
+                part.copy(
+                    output = listOf(
+                        UIMessagePart.Text(
+                            json.encodeToString(
+                                buildJsonObject {
+                                    put("error", JsonPrimitive(it.toToolErrorText()))
+                                }
                             )
                         )
-                    }
+                    )
+                )
+            }
 
-                    is ToolApprovalState.Pending -> {
-                        // Should not reach here, but just in case
+            if (executableTools.isNotEmpty()) {
+                // 只读工具（搜索/读文件/查会话等）互相独立：同一轮多个时并行执行，减少串行等待。
+                // 写文件/执行命令/设备操作仍严格按模型给出的顺序串行，避免副作用竞争。
+                val canRunParallel = executableTools.size > 1 && executableTools.all { part ->
+                    tools.find { def -> def.name == part.toolName }?.concurrencySafe == true
+                }
+                if (canRunParallel) {
+                    val results = coroutineScope {
+                        executableTools.map { part ->
+                            async(Dispatchers.IO) { executeToolPart(part) }
+                        }.awaitAll()
                     }
-
-                    else -> {
-                        // Auto or Approved - execute the tool
-                        runCatching {
-                            val toolDef = tools.find { toolDef -> toolDef.name == tool.toolName }
-                                ?: error("Tool ${tool.toolName} not found")
-                            val args = runCatching {
-                                json.parseToJsonElement(tool.input.ifBlank { "{}" })
-                            }.getOrElse {
-                                error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}")
-                            }
-                            Log.i(TAG, "generateText: executing tool ${toolDef.name} with args: $args")
-                            val result = toolDef.execute(args)
-                            val hasShellAccess = tools.any { it.name == "workspace_shell" }
-                            executedTools += tool.copy(
-                                output = maybeTruncateToolOutput(tool, result, hasShellAccess, toolOutputLimit)
-                            )
-                        }.onFailure {
-                            // 取消必须向上传播，否则停止生成会被误报为工具执行错误
-                            if (it is CancellationException) throw it
-                            it.printStackTrace()
-                            executedTools += tool.copy(
-                                output = listOf(
-                                    UIMessagePart.Text(
-                                        json.encodeToString(
-                                            buildJsonObject {
-                                                put(
-                                                    "error",
-                                                    JsonPrimitive(it.toToolErrorText())
-                                                )
-                                            }
-                                        )
-                                    )
-                                )
-                            )
-                        }
-                    }
+                    executedTools += results
+                } else {
+                    executableTools.forEach { part -> executedTools += executeToolPart(part) }
                 }
             }
 
