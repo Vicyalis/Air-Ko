@@ -214,3 +214,32 @@ document.getElementById 的 files = [anykernel.sh|2110]，
   避免只有 busybox pkill/pgrep 的 rootfs 上停止脚本行为不一致。
 - 硬化二：停止动作在第一次脚本 + 端口等待仍未停时，自动再执行一次停止脚本并等待，
   仍失败才上报「停止失败」，降低误报。
+
+## 22. 仍存在的限制与结论（0.0.10）
+
+### 平台 / 上游约束（不建议再投入）
+
+1. Android cgroup 强杀：am force-stop 会连带杀掉 App 内 fork 的 proot 及桌面进程，桌面无法在强杀后存活；
+   当前策略是启动时按本工作区端口/display 回收残党 + 端口探测给出准确状态。
+2. AF_UNIX 108 字节 sun_path：App 必须把 /run、/tmp/.X11-unix、/dev/shm 重挂到短 cache 路径，
+   裸 proot 直接跑 GNOME 会 dbus-daemon bind EINVAL（预期行为）。
+3. proot 无 systemd/logind：GNOME 走 X11 会话 + 私有 system bus，GNOME >=49（无 X11）不可用；
+   IBus/PolKit/portal 缺失只会产生非致命日志。
+4. vnc_lite 本身没有键盘输入框：已由 App 的键盘按钮 + canvas 合成按键解决；
+   Wayland 系桌面共享 XDG_RUNTIME_DIR 的隔离仍不完全。
+5. code-server 冷启动 4.08~4.36s 主要是 Node + VS Code 工作台初始化，已预置设置消除可省部分；
+   Fedora rootfs 的 proot 冷启动明显慢于 Ubuntu/Alpine（OCI 层与动态链接差异）。
+
+### 仍可继续但收益有限的优化（低优先级）
+
+- 同 scheme 多实例的完全隔离（两个 GNOME 的 session bus/停止细节）；
+- Wayland 桌面（Niri/Hyprland）按工作区隔离运行时目录；
+- 哈希端口极小概率冲突的运行时检测；
+- 桌面启动/停止的更多可观测性（耗时埋点）。
+
+### 结论
+
+截至本轮，已验证能力覆盖：4 个发行版 rootfs、4 类桌面（noVNC/GNOME/JupyterLab/code-server）、
+多工作区并发（端口/display/运行时目录隔离、互不影响停止）、触控/拖拽/软键盘/文件选择、
+长稳启停与 proot 冷启动稳定性、Agent 只读工具并行与工具输出截断兜底。
+没有发现新的高价值、低风险优化点；剩余项多为上游/平台约束或收益很小的边缘场景。
