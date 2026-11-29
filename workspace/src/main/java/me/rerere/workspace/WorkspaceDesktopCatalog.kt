@@ -737,11 +737,10 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvfb :99' >/dev/null 2>&1 || true",
-        "pkill -x fluxbox >/dev/null 2>&1 || true",
-        "pkill -x xterm >/dev/null 2>&1 || true",
+        // 不再全局 pkill fluxbox/xterm：Xvfb 退出后它们会因 X 连接断开自行退出；
+        // 全局杀会误伤同时运行的另一个 noVNC 工作区。
         *stopSweep(
             fPatterns = listOf("airko-ws.py.*:6080", "-rfbport 5900", "Xvfb :99"),
-            xPatterns = listOf("fluxbox", "xterm"),
         ).toTypedArray(),
     )
 
