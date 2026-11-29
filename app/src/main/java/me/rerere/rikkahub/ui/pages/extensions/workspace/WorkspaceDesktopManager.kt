@@ -372,6 +372,24 @@ class WorkspaceDesktopManager internal constructor(
 
         // pkill 只是发了信号, 是否真的停下来只能靠端口确认
         if (plan.port == 0 || awaitHttpState(plan.port, wantRunning = false)) return@launchAction null
+        // 个别 rootfs（busybox pkill / 慢退进程）第一轮强停可能没打中；再补一次确定性停止，
+        // 避免把其实已经能停的桌面误报成「停止失败」。
+        val retry = runDesktopScript(
+            workspaceId = workspaceId,
+            fileName = DESKTOP_STOP_SCRIPT,
+            script = script,
+            timeoutMillis = SCRIPT_TIMEOUT_MS,
+        )
+        if (retry.exitCode != 0 || retry.timedOut) {
+            return@launchAction WorkspaceDesktopFailure(
+                kind = WorkspaceDesktopFailure.Kind.STOP_FAILED,
+                exitCode = retry.exitCode,
+                timedOut = retry.timedOut,
+                port = plan.port,
+                logTail = readRuntimeLog(workspaceId),
+            )
+        }
+        if (plan.port == 0 || awaitHttpState(plan.port, wantRunning = false)) return@launchAction null
         WorkspaceDesktopFailure(
             kind = WorkspaceDesktopFailure.Kind.STOP_FAILED,
             port = plan.port,

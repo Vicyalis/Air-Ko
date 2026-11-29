@@ -801,7 +801,7 @@ object WorkspaceDesktopCatalog {
         when (packageManager) {
             WorkspacePackageManager.APK -> script(
                 "set -e",
-                "apk add --no-cache python3 py3-pip",
+                "apk add --no-cache python3 py3-pip procps-ng",
                 pythonPipInstall("jupyterlab"),
             )
 
@@ -815,7 +815,7 @@ object WorkspaceDesktopCatalog {
 
             WorkspacePackageManager.PACMAN -> script(
                 "set -e",
-                "pacman -Sy --noconfirm python python-pip",
+                "pacman -Sy --noconfirm python python-pip procps-ng",
                 pythonPipInstall("jupyterlab"),
             )
 

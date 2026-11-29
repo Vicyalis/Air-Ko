@@ -205,3 +205,12 @@ document.getElementById 的 files = [anykernel.sh|2110]，
   /tool_outputs/<toolCallId>.txt 并提示用 cat/grep 读取；没有 shell 时明确标注
   “已截断且无 shell 可读全文”，避免静默丢内容。
 - 与 DSH 行为对齐：工具结果永不无限进入上下文，保留尾部错误/退出信息。
+
+## 21. 桌面停止失败硬化（0.0.10）
+
+- 实测一次 Jupyter 停止失败弹窗（端口 8888 仍在响应），随后复现时 0.76s 内停止成功，
+  判断为低概率的“信号未打中/进程慢退”竞态。
+- 硬化一：Jupyter 的 APK / PACMAN 安装脚本补装 procps-ng（与 APT/DNF 对齐），
+  避免只有 busybox pkill/pgrep 的 rootfs 上停止脚本行为不一致。
+- 硬化二：停止动作在第一次脚本 + 端口等待仍未停时，自动再执行一次停止脚本并等待，
+  仍失败才上报「停止失败」，降低误报。
