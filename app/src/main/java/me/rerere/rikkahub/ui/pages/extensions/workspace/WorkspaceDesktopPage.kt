@@ -541,6 +541,20 @@ private const val JUPYTER_FIT_SCRIPT =
         "s.textContent='html,body{height:'+H+'px!important;min-height:'+H+'px!important} " +
         ".jp-LabShell{height:'+H+'px!important;width:100%!important}';" +
         "window.dispatchEvent(new Event('resize'));" +
+        "try{if(!window.__airkoJpDismiss){" +
+        "var __airkoJpTries=0;" +
+        "window.__airkoJpDismiss=setInterval(function(){" +
+        "__airkoJpTries++;" +
+        "var toasts=document.querySelectorAll('.Toastify__toast');" +
+        "for(var i=0;i<toasts.length;i++){var t=toasts[i];var txt=(t.textContent||'');" +
+        "if(txt.indexOf('Jupyter news')>=0||txt.indexOf('notified about')>=0){" +
+        "var btns=t.querySelectorAll('button');var clicked=false;" +
+        "for(var j=0;j<btns.length;j++){var label=(btns[j].textContent||'').trim();" +
+        "if(label==='No'||label==='否'||label==='不用'){btns[j].click();clicked=true;break;}}" +
+        "if(!clicked){var c=t.querySelector('.Toastify__close-button');if(c)c.click();}" +
+        "clearInterval(window.__airkoJpDismiss);window.__airkoJpDismiss=null;return;}}" +
+        "if(__airkoJpTries>75){clearInterval(window.__airkoJpDismiss);window.__airkoJpDismiss=null;}" +
+        "},800);}}catch(e){}" +
         "})()"
 
 /**

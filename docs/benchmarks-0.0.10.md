@@ -160,3 +160,10 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
   watcher 排除 node_modules/.git），剩余耗时主要是 Node 与 VS Code 工作台初始化。
 - noVNC 触控：点击 canvas 后 xterm 内出现文本光标（点击映射正确）；从窗口标题栏拖动可移动 xterm 窗口，
   说明 pointer down/move/up 映射正确。
+
+## 15. JupyterLab 触控与首次提示（0.0.10）
+
+- JupyterLab 在 WebView 中首次打开会弹 Toastify 提示「official Jupyter news」，遮挡底部并需要手动关闭；
+  现在加载后自动点击其中的 No/关闭按钮（重试最多 60s）。真机验证重开页面不再出现该提示。
+- 触控：文件列表单点可选中（高亮），双击会进入重命名（JupyterLab 桌面语义）；文本输入处（重命名框）
+  会正常拉起系统软键盘，说明 Jupyter 页面本身不需要额外键盘桥。
