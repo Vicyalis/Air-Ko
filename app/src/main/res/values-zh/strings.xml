@@ -1351,8 +1351,8 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_rootfs_distro_alpine_description">Alpine 3.24 精简系统（musl libc + busybox）。apk 软件源覆盖常用工具；code-server 这类依赖 glibc 的程序需要额外处理。</string>
   <string name="workspace_rootfs_distro_ubuntu_summary">完整 glibc + apt，兼容性最好。</string>
   <string name="workspace_rootfs_distro_ubuntu_description">Ubuntu 24.04 base 系统（约 30 MB）。需要运行 code-server、预编译 Node.js 等只提供 glibc 版本的软件时选它。</string>
-  <string name="workspace_rootfs_distro_debian_summary">完整的 Debian 12 系统，但下载体积很大。</string>
-  <string name="workspace_rootfs_distro_debian_description">Debian 12（bookworm）cloud nocloud 镜像，约 240 MB 且自带内核。仅提供 64 位 ARM 与 x86_64 版本。</string>
+  <string name="workspace_rootfs_distro_debian_summary">完整的 Debian 12 系统（LXC 静态 rootfs，约 95 MB）。</string>
+  <string name="workspace_rootfs_distro_debian_description">Debian 12（bookworm）LXC 官方静态 rootfs，约 95 MB，解压即可使用。仅提供 64 位 ARM 与 x86_64 版本。</string>
   <string name="workspace_rootfs_link_store">软件商店</string>
   <string name="workspace_rootfs_distro_fedora_summary">RPM 生态，应用用 Flathub（约 63 MB）</string>
   <string name="workspace_rootfs_distro_fedora_description">Fedora 官方只发布 OCI 容器归档，Air-Ko 会把里面的 layers 解出来当 rootfs（压缩约 63 MB，解压后约 250 MB）。地址固定在某个小版本上——Fedora 更新后如果开始 404，请在下面的镜像页里挑一个新文件。</string>

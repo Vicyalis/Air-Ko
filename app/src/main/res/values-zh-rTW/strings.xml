@@ -1216,8 +1216,8 @@
   <string name="workspace_rootfs_distro_alpine_description">Alpine 3.24 精簡系統（musl libc + busybox）。apk 軟體源涵蓋常用工具；code-server 這類依賴 glibc 的程式需要額外處理。</string>
   <string name="workspace_rootfs_distro_ubuntu_summary">完整 glibc + apt，相容性最佳。</string>
   <string name="workspace_rootfs_distro_ubuntu_description">Ubuntu 24.04 base 系統（約 30 MB）。需要執行 code-server、預編譯 Node.js 等只提供 glibc 版本的軟體時請選它。</string>
-  <string name="workspace_rootfs_distro_debian_summary">完整的 Debian 12 系統，但下載體積很大。</string>
-  <string name="workspace_rootfs_distro_debian_description">Debian 12（bookworm）cloud nocloud 映像，約 240 MB 且包含核心。僅提供 64 位元 ARM 與 x86_64 版本。</string>
+  <string name="workspace_rootfs_distro_debian_summary">完整的 Debian 12 系統（LXC 靜態 rootfs，約 95 MB）。</string>
+  <string name="workspace_rootfs_distro_debian_description">Debian 12（bookworm）LXC 官方靜態 rootfs，約 95 MB，解壓即可使用。僅提供 64 位元 ARM 與 x86_64 版本。</string>
   <string name="workspace_rootfs_link_store">軟體商店</string>
   <string name="workspace_rootfs_distro_fedora_summary">RPM 生態，應用用 Flathub（約 63 MB）</string>
   <string name="workspace_rootfs_distro_fedora_description">Fedora 官方只發布 OCI 容器封存檔，Air-Ko 會把裡面的 layers 解出來當 rootfs（壓縮約 63 MB，解壓後約 250 MB）。網址固定在某個小版本上——Fedora 更新後若開始 404，請在下面的鏡像頁挑一個新檔案。</string>

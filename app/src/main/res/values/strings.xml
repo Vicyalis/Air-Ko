@@ -1368,8 +1368,8 @@
   <string name="workspace_rootfs_distro_alpine_description">Alpine 3.24 minimal rootfs (musl libc + busybox). apk covers most common tools; glibc-only binaries such as code-server need extra setup.</string>
   <string name="workspace_rootfs_distro_ubuntu_summary">Full glibc with apt, best compatibility.</string>
   <string name="workspace_rootfs_distro_ubuntu_description">Ubuntu 24.04 base rootfs (about 30 MB). Pick this when you need glibc-only software, for example code-server or prebuilt Node.js binaries.</string>
-  <string name="workspace_rootfs_distro_debian_summary">Complete Debian 12 image, but a large download.</string>
-  <string name="workspace_rootfs_distro_debian_description">Debian 12 (bookworm) cloud nocloud image, about 240 MB and includes the kernel. Only 64-bit ARM and x86_64 are available.</string>
+  <string name="workspace_rootfs_distro_debian_summary">Complete Debian 12 system (LXC static rootfs, ~95 MB).</string>
+  <string name="workspace_rootfs_distro_debian_description">Official LXC static rootfs for Debian 12 (bookworm), about 95 MB, ready to use after extraction. Only 64-bit ARM and x86_64 are available.</string>
   <string name="workspace_rootfs_link_store">App store</string>
   <string name="workspace_rootfs_distro_fedora_summary">RPM ecosystem, Flathub for apps (~63 MB)</string>
   <string name="workspace_rootfs_distro_fedora_description">Fedora only publishes an OCI container archive; Air-Ko unpacks its layers into a rootfs (~63 MB compressed, ~250 MB on disk). The URL pins a point release - if it starts returning 404 after a Fedora update, pick a new file from the mirror page below.</string>
