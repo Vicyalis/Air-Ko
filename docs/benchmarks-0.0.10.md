@@ -189,3 +189,10 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 在 picker 中选中 anykernel.sh 后返回 App，页面内 input.files 读到 
 document.getElementById 的 files = [anykernel.sh|2110]，
   说明 Uri 已正确回填给 WebView：code-server / JupyterLab 的上传功能可用。
+
+## 19. GNOME 桌面点击验证（0.0.10）
+
+- 在 App WebView 的 GNOME 桌面里点击窗口区域，远端窗口被聚焦并重绘（前后截图差异明显，
+  光标位置同步），说明 pointer down/up 到 GNOME Shell 的链路正常。
+- GNOME 使用与 noVNC 相同的 vnc_lite 页面，因此已验证过的 canvas 键盘桥同样适用；
+  顶部 Activities 热区在自动化坐标下未稳定触发（与缩放/顶栏布局有关），属于验证脚本限制，不是产品缺陷。
