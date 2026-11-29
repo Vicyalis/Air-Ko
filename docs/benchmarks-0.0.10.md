@@ -85,3 +85,19 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 2. code-server 预热与空闲回收策略复测；
 3. GNOME 桌面链路；
 4. 多工作区并发与长稳回归。
+
+
+## 7. 多工作区并发（0.0.10 新增）
+
+- 每个工作区按 root 哈希分配独立的 noVNC web 端口（6100..6698）与 RFB 端口（5700..6098），
+  X display 独立分配在 :10..:89，脚本里的端口/display 字面量在生成计划时替换。
+- 启动/停止清理只按自己的端口/display 匹配，不再全局 pkill，因此多个 VNC 桌面可以同时运行。
+- 实测：GNOME（web 6536 / raw 5736 / Xvnc :1）与 Alpine noVNC（web 6278 / raw 6078 / Xvfb :39）
+  同时运行，两个 App WebView 都能连上各自的 noVNC 地址；Jupyter(8888)、code-server(8081)
+  与 VNC 桌面也可并行。
+
+已知限制：
+
+- 两个 GNOME 实例仍共享 dbus/session，建议同时只跑一个 GNOME；
+- 两个 noVNC(Openbox) 工作区的 stop 脚本仍会全局 pkill fluxbox/xterm；
+- Wayland 系（Niri/Hyprland）共享 /run 运行时目录。

@@ -523,7 +523,7 @@ private fun DesktopWebView(
                 // noVNC 的 vnc_lite.html 没有 viewport meta，WebView 里 html/body 高度会被算成 0，
                 // #screen 高度 0 + overflow hidden 会把 canvas 整个裁掉（页面只剩底色）。
                 // 用 innerHeight 显式给 html/body/#screen 及其子容器设置像素高度，再触发 resize。
-                if (url?.contains(":6080") == true) {
+                if (url?.contains("vnc_lite.html") == true) {
                     view?.evaluateJavascript(VNC_FIT_SCRIPT, null)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 1200)
                     view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 3500)

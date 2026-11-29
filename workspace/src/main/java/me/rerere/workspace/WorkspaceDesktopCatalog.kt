@@ -675,12 +675,12 @@ object WorkspaceDesktopCatalog {
 
     /** App 被强停/崩溃后可能留下孤儿 Xvfb/x11vnc/websockify，占着端口会让下次 start/stop 误判。 */
     private fun staleDesktopSweep(): String = script(
-        "# 清掉上一次非正常退出留下的桌面进程（端口仍响应会被误判为「运行中」）",
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
-        "pkill -x Xvfb >/dev/null 2>&1 || true",
-        "pkill -x x11vnc >/dev/null 2>&1 || true",
-        "pkill -x fluxbox >/dev/null 2>&1 || true",
-        "pkill -x xterm >/dev/null 2>&1 || true",
+        "# 只清理本工作区自己的旧进程：按占位端口/显示号精确匹配（App 层会替换成该工作区的端口），",
+        "# 不能用 pkill -x 全局杀，否则多工作区同时运行时会把别的桌面的 X/WM 一起杀掉。",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
+        "pkill -f -- 'x11vnc.*-rfbport 5900' >/dev/null 2>&1 || true",
+        "pkill -f -- 'Xvfb :99' >/dev/null 2>&1 || true",
+        "pkill -f -- 'Xvnc.*-rfbport 5900' >/dev/null 2>&1 || true",
     )
 
     private fun novncStartScript(): String = script(
@@ -734,13 +734,13 @@ object WorkspaceDesktopCatalog {
     // stop 里 fluxbox/xterm 只能 pkill -x (按进程名精确匹配): pkill -f 的 "xterm" 会命中
     // App 常驻 shell 命令行里的 "TERM=xterm-256color" 参数, 把自己的会话一起杀掉
     private fun novncStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
-        "pkill -f -- 'x11vnc -display' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvfb :99' >/dev/null 2>&1 || true",
         "pkill -x fluxbox >/dev/null 2>&1 || true",
         "pkill -x xterm >/dev/null 2>&1 || true",
         *stopSweep(
-            fPatterns = listOf("airko-ws.py", "x11vnc -display", "Xvfb :99"),
+            fPatterns = listOf("airko-ws.py.*:6080", "-rfbport 5900", "Xvfb :99"),
             xPatterns = listOf("fluxbox", "xterm"),
         ).toTypedArray(),
     )
@@ -899,17 +899,17 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun gnomeStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- 'gnome-shell' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xtigervnc' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xvnc' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
         "[ -f /tmp/airko-gnome-bus.pid ] && kill -9 \"\$(cat /tmp/airko-gnome-bus.pid)\" >/dev/null 2>&1 || true",
         // pidfile 每次启动都会被覆盖, 兜底杀掉上次崩溃留下的孤立 session bus (dbus-launch 起的都是这个命令行)
         "pkill -f -- 'dbus-daemon --syslog' >/dev/null 2>&1 || true",
         "pkill -f -- 'airko-system-bus.conf' >/dev/null 2>&1 || true",
         *stopSweep(
             listOf(
-                "airko-ws.py", "gnome-shell", "Xtigervnc", "Xvnc",
+                "airko-ws.py.*:6080", "gnome-shell", "-rfbport 5900", "-rfbport 5900",
                 "dbus-daemon --syslog", "airko-system-bus.conf",
             ),
         ).toTypedArray(),
@@ -991,7 +991,7 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun niriStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- 'wayvnc' >/dev/null 2>&1 || true",
         "pkill -f -- 'niri' >/dev/null 2>&1 || true",
         "pkill -f -- 'cage' >/dev/null 2>&1 || true",
@@ -1000,7 +1000,7 @@ object WorkspaceDesktopCatalog {
         // 启动时主动开的终端窗口也要收掉, 否则残留进程会让 leader proot 一直留守
         "pkill -x foot >/dev/null 2>&1 || true",
         *stopSweep(
-            fPatterns = listOf("airko-ws.py", "wayvnc", "niri", "cage", "sleep infinity"),
+            fPatterns = listOf("airko-ws.py.*:6080", "wayvnc", "niri", "cage", "sleep infinity"),
             xPatterns = listOf("foot"),
         ).toTypedArray(),
     )
@@ -1093,7 +1093,7 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun kdeStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- 'startplasma-x11' >/dev/null 2>&1 || true",
         "pkill -f -- 'startplasma' >/dev/null 2>&1 || true",
         "pkill -f -- 'plasmashell' >/dev/null 2>&1 || true",
@@ -1101,8 +1101,8 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'ksmserver' >/dev/null 2>&1 || true",
         "pkill -f -- 'kded' >/dev/null 2>&1 || true",
         "pkill -f -- 'kactivitymanagerd' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xtigervnc' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xvnc' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvfb :1' >/dev/null 2>&1 || true",
         "pkill -f -- 'x11vnc -display :1' >/dev/null 2>&1 || true",
         "[ -f /tmp/airko-kde-bus.pid ] && kill -9 \"\$(cat /tmp/airko-kde-bus.pid)\" >/dev/null 2>&1 || true",
@@ -1111,8 +1111,8 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'dbus-daemon --nofork' >/dev/null 2>&1 || true",
         *stopSweep(
             fPatterns = listOf(
-                "airko-ws.py", "startplasma-x11", "startplasma", "plasmashell", "kwin_x11",
-                "ksmserver", "kded", "kactivitymanagerd", "Xtigervnc", "Xvnc", "Xvfb :1", "x11vnc -display :1",
+                "airko-ws.py.*:6080", "startplasma-x11", "startplasma", "plasmashell", "kwin_x11",
+                "ksmserver", "kded", "kactivitymanagerd", "-rfbport 5900", "-rfbport 5900", "Xvfb :1", "-rfbport 5900",
                 "dbus-run-session", "dbus-daemon --syslog", "dbus-daemon --nofork",
             ),
         ).toTypedArray(),
@@ -1203,13 +1203,13 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun cinnamonStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- 'cinnamon-session' >/dev/null 2>&1 || true",
         "pkill -f -- 'cinnamon' >/dev/null 2>&1 || true",
         "pkill -f -- 'muffin' >/dev/null 2>&1 || true",
         "pkill -f -- 'csd-' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xtigervnc' >/dev/null 2>&1 || true",
-        "pkill -f -- 'Xvnc' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
+        "pkill -f -- '-rfbport 5900' >/dev/null 2>&1 || true",
         "pkill -f -- 'Xvfb :1' >/dev/null 2>&1 || true",
         "pkill -f -- 'x11vnc -display :1' >/dev/null 2>&1 || true",
         "[ -f /tmp/airko-cinnamon-bus.pid ] && kill -9 \"\$(cat /tmp/airko-cinnamon-bus.pid)\" >/dev/null 2>&1 || true",
@@ -1218,8 +1218,8 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'dbus-daemon --nofork' >/dev/null 2>&1 || true",
         *stopSweep(
             fPatterns = listOf(
-                "airko-ws.py", "cinnamon-session", "cinnamon", "muffin", "csd-", "Xtigervnc", "Xvnc",
-                "Xvfb :1", "x11vnc -display :1", "dbus-run-session", "dbus-daemon --syslog",
+                "airko-ws.py.*:6080", "cinnamon-session", "cinnamon", "muffin", "csd-", "-rfbport 5900", "-rfbport 5900",
+                "Xvfb :1", "-rfbport 5900", "dbus-run-session", "dbus-daemon --syslog",
                 "dbus-daemon --nofork",
             ),
         ).toTypedArray(),
@@ -1319,7 +1319,7 @@ object WorkspaceDesktopCatalog {
     )
 
     private fun hyprlandStopScript(): String = script(
-        "pkill -f -- 'airko-ws.py' >/dev/null 2>&1 || true",
+        "pkill -f -- 'airko-ws.py.*:6080' >/dev/null 2>&1 || true",
         "pkill -f -- 'wayvnc' >/dev/null 2>&1 || true",
         "pkill -f -- 'Hyprland' >/dev/null 2>&1 || true",
         "pkill -f -- 'hyprland' >/dev/null 2>&1 || true",
@@ -1327,7 +1327,7 @@ object WorkspaceDesktopCatalog {
         "pkill -f -- 'sleep infinity' >/dev/null 2>&1 || true",
         "pkill -x foot >/dev/null 2>&1 || true",
         *stopSweep(
-            fPatterns = listOf("airko-ws.py", "wayvnc", "Hyprland", "hyprland", "cage", "sleep infinity"),
+            fPatterns = listOf("airko-ws.py.*:6080", "wayvnc", "Hyprland", "hyprland", "cage", "sleep infinity"),
             xPatterns = listOf("foot"),
         ).toTypedArray(),
     )
