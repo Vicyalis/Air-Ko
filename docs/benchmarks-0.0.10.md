@@ -152,3 +152,11 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 方案：VNC 桌面页右下角新增键盘按钮，弹出文本框；确认后在 noVNC 的 canvas 上
   合成 keydown/keyup（noVNC Keyboard 挂在 canvas 且不校验 isTrusted），支持字母/数字/空格/常用标点/回车。
 - 验证：真机 App 内输入 `echo native` + 回车，xterm 回显并输出 `native`，命令执行成功。
+
+## 14. code-server 冷启动与触控回归（0.0.10）
+
+- code-server（Fedora 工作区）App 内冷启动到 8081 LISTEN 实测 3 轮：4.36s / 4.33s / 4.08s（平均 4.26s），
+  轮间无漂移；停止后端口不再监听。启动脚本已预置 settings（关闭欢迎页/walkthrough/更新检查/遥测/信任提示，
+  watcher 排除 node_modules/.git），剩余耗时主要是 Node 与 VS Code 工作台初始化。
+- noVNC 触控：点击 canvas 后 xterm 内出现文本光标（点击映射正确）；从窗口标题栏拖动可移动 xterm 窗口，
+  说明 pointer down/move/up 映射正确。
