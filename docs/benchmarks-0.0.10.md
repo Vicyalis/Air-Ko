@@ -54,7 +54,7 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 | noVNC（Xvfb + x11vnc + Openbox + xterm） | ✅ | — | — | 独立 VNC 客户端可截到 xterm 画面并输入 `VNC_OK` |
 | JupyterLab | ✅ | — | — | pip 安装约 200MB，WebView 可显示文件浏览器/Launcher |
 | code-server | ✅ | ✅ | ✅ | Fedora 上 node 进程正常，VS Code 界面可见 workspace 文件 |
-| GNOME（X11+VNC） | — | 🔄 安装中 | — | 依赖 perl-base 升级；L2S bind 修复后重试 |
+| GNOME（X11+VNC） | — | ✅ | — | 1.17GB 依赖安装成功，Xvnc+gnome-shell+websockify 均在 App WebView 渲染（需禁用 WebView 缓存避免跨工作区 noVNC 版本混用） |
 
 ### 桌面启动相关修复
 

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.WebResourceError
+import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -553,6 +554,11 @@ private fun DesktopWebView(
                 settings.loadWithOverviewMode = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
+                // 不同工作区/桌面都跑在 127.0.0.1:6080 同一 origin 上，但各自的 noVNC 版本可能不同
+                // （Alpine 1.5 与 Ubuntu 1.4 的 core/*.js 不兼容）。WebView 的 HTTP 缓存会把上一个
+                // 工作区的模块缓存后混用，导致 noVNC 停在 Loading 或 import 报错，这里禁用缓存。
+                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                clearCache(true)
                 // VS Code / JupyterLab 按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，
                 // 字体和工具栏巨大且横向溢出。对这两个桌面型 Web UI 用初始缩放换更完整的布局。
                 when {
