@@ -402,40 +402,9 @@ class WorkspaceRepository(
             packageManager = packageManager,
             customCommand = workspace.desktopCustomCommand,
             customPort = workspace.desktopCustomPort,
-        )
-        // VNC 系桌面默认都绑 6080/5900，多工作区同时开桌面会互相抢端口。
-        // 按 workspace root 稳定哈希分配一对专属端口（网页口 6100..6698 偶数，
-        // RFB 口 5700..6098 偶数，两段不重叠），并同步替换脚本里的端口字面量。
-        if (base != null && base.port == WorkspaceDesktopCatalog.PORT_NOVNC) {
-            val hash = workspace.root.hashCode() and 0x7fffffff
-            val webPort = 6100 + (hash % 300) * 2
-            val rawPort = 5700 + (hash % 200) * 2
-            // X 显示号也要按工作区分：否则多个 noVNC/GNOME 工作区会抢同一个 :99/:1。
-            val display = 10 + (hash % 80)
-            fun portFixed(text: String?): String? = text
-                ?.replace(":6080", ":" + webPort)
-                ?.replace("127.0.0.1:5900", "127.0.0.1:" + rawPort)
-                ?.replace("-rfbport 5900", "-rfbport " + rawPort)
-                ?.replace("127.0.0.1 5900", "127.0.0.1 " + rawPort)
-                ?.replace("Xvfb :99", "Xvfb :" + display)
-                ?.replace("Xvnc :1", "Xvnc :" + display)
-                ?.replace("\" :1 -geometry", "\" :" + display + " -geometry")
-                ?.replace("DISPLAY=:99", "DISPLAY=:" + display)
-                ?.replace("DISPLAY=:1", "DISPLAY=:" + display)
-                ?.replace("x11vnc -display :99", "x11vnc -display :" + display)
-                ?.replace("X11-unix/X99", "X11-unix/X" + display)
-                ?.replace("X11-unix/X1", "X11-unix/X" + display)
-                ?.replace(".X99-lock", ".X" + display + "-lock")
-                ?.replace(".X1-lock", ".X" + display + "-lock")
-            return@withContext base.copy(
-                port = webPort,
-                url = portFixed(base.url),
-                startScript = portFixed(base.startScript),
-                stopScript = portFixed(base.stopScript),
-                probeScript = portFixed(base.probeScript),
-            )
-        }
-        base
+        ) ?: return@withContext null
+        // 多工作区并发时给 VNC 桌面分配专属端口/display/运行时目录（纯函数，见 catalog）
+        WorkspaceDesktopCatalog.planForWorkspace(base, workspace.root)
     }
 
     /**

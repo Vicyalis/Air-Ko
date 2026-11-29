@@ -196,6 +196,46 @@ object WorkspaceDesktopCatalog {
 
     fun isValidPort(port: Int): Boolean = port in 1..65535
 
+    /**
+     * 多工作区并发下的资源隔离：VNC 系桌面默认都绑 6080/5900 与固定 X display，
+     * 多个工作区同时开桌面会互相抢端口/显示/运行时目录。按 workspace root 稳定哈希
+     * 分配专属端口、display 与 XDG_RUNTIME_DIR，并替换脚本里的字面量。
+     */
+    fun planForWorkspace(base: WorkspaceDesktopPlan, workspaceRoot: String): WorkspaceDesktopPlan {
+        if (base.port != PORT_NOVNC) return base
+        val hash = workspaceRoot.hashCode() and 0x7fffffff
+        val webPort = 6100 + (hash % 300) * 2
+        val rawPort = 5700 + (hash % 200) * 2
+        val display = 10 + (hash % 80)
+        val runtimeDir = "/run/airko-" + (hash % 1000)
+        fun fix(text: String?): String? = text
+            ?.replace(":6080", ":" + webPort)
+            ?.replace("127.0.0.1:5900", "127.0.0.1:" + rawPort)
+            ?.replace("-rfbport 5900", "-rfbport " + rawPort)
+            ?.replace("127.0.0.1 5900", "127.0.0.1 " + rawPort)
+            ?.replace("Xvfb :99", "Xvfb :" + display)
+            ?.replace("Xvnc :1", "Xvnc :" + display)
+            ?.replace("\" :1 -geometry", "\" :" + display + " -geometry")
+            ?.replace("DISPLAY=:99", "DISPLAY=:" + display)
+            ?.replace("DISPLAY=:1", "DISPLAY=:" + display)
+            ?.replace("x11vnc -display :99", "x11vnc -display :" + display)
+            ?.replace("X11-unix/X99", "X11-unix/X" + display)
+            ?.replace("X11-unix/X1", "X11-unix/X" + display)
+            ?.replace(".X99-lock", ".X" + display + "-lock")
+            ?.replace(".X1-lock", ".X" + display + "-lock")
+            ?.replace("XDG_RUNTIME_DIR=/run", "XDG_RUNTIME_DIR=" + runtimeDir)
+            ?.replace("/run/dbus", runtimeDir + "/dbus")
+            // Wayland 桌面原本会删掉 /tmp 下所有 X socket，其他工作区也会被误伤；运行时目录已隔离，去掉这段
+            ?.replace("/tmp/.X11-unix/X* /tmp/.X*-lock", "")
+        return base.copy(
+            port = webPort,
+            url = fix(base.url),
+            startScript = fix(base.startScript),
+            stopScript = fix(base.stopScript),
+            probeScript = fix(base.probeScript),
+        )
+    }
+
     /** 桌面在 App 内打开时的地址, 只可能是回环地址 */
     fun urlFor(port: Int): String? =
         if (isValidPort(port)) "http://127.0.0.1:$port/" else null
@@ -847,6 +887,8 @@ object WorkspaceDesktopCatalog {
         ": > $LOG_PATH",
         "export DISPLAY=:1",
         "export XDG_RUNTIME_DIR=/run",
+        // 私有 system bus 不在默认 /run/dbus 时, dbus-send/gnome-shell 都靠这个环境变量找总线
+        "export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket",
         "mkdir -p \"\$XDG_RUNTIME_DIR\" /tmp/.X11-unix",
         // dbus 拒绝在 world-writable 的 XDG_RUNTIME_DIR 里建 transient 服务目录
         "chmod 700 \"\$XDG_RUNTIME_DIR\"",

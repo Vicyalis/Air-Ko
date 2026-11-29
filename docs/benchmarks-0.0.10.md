@@ -109,3 +109,13 @@ Ubuntu apt 的 “unable to make backup link” 即由 L2S 目录位置错误导
 - 只读工具并行执行：Tool 新增 concurrencySafe 标记，search_web / scrape_web / workspace_read_file /
   ssh_read_file / ssh_list_dir / ssh_list_hosts / recent_chats / conversation_search / conversation_read
   同轮多调用时并行执行；写文件、shell、设备操作仍严格串行，避免副作用竞争。
+
+## 9. 工作区运行时隔离（0.0.10）
+
+- 每个 VNC 桌面工作区按 root 哈希获得独立的 web 端口（6100..6698）、RFB 端口（5700..6098）、
+  X display（:10..:89）与 XDG_RUNTIME_DIR（/run/airko-<hash>）。
+- GNOME 的私有 system bus 路径随之隔离（/run/airko-<hash>/dbus/system_bus_socket），
+  并导出 DBUS_SYSTEM_BUS_ADDRESS，避免多个桌面共用默认 /run/dbus。
+- Wayland 桌面共享的 /tmp X socket 全局清理已移除（运行时目录已隔离），不再误删其他工作区的 socket。
+- 实测：GNOME 使用 /run/airko-618、Xvnc :68、web 6536 正常启动并在 WebView 渲染；
+  停止一个 noVNC 工作区不再全局 pkill fluxbox/xterm。
