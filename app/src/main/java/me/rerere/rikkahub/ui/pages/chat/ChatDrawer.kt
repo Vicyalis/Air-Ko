@@ -372,6 +372,7 @@ fun ChatDrawerContent(
                 }
             )
 
+
             Row(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically,
