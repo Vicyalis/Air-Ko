@@ -301,21 +301,6 @@ private fun MessagePartsBlock(
     // 消息正文的文本选择也迁移到新的 TextContextMenu：用 SelectionState 直接读选中文字
     // （TextContextMenuSession 本身不暴露文字）。
     val quoteLabel = stringResource(R.string.chat_message_quote_and_ask)
-    val selectionState = rememberSelectionState()
-    val quoteMenuModifier = remember(selectionState, onQuoteText, quoteLabel) {
-        val onQuote = onQuoteText
-        if (onQuote == null) {
-            Modifier
-        } else {
-            Modifier.appendTextContextMenuComponents {
-                item(key = "airko_quote_and_ask", label = quoteLabel) {
-                    val quoted = selectionState.selectedTexts.joinToString("\n") { it.text }
-                    close()
-                    if (quoted.isNotBlank()) onQuote(quoted)
-                }
-            }
-        }
-    }
     // 流式期间每个 chunk 都触发布局动画既贵又抖；生成结束后再启用
     val contentSizeAnimation = if (loading) Modifier else Modifier.animateContentSize()
     // 消息输出HapticFeedback
@@ -410,6 +395,25 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
+                        // SelectionState 是「一个容器一个状态」：同一条消息里可能有多个 Text part
+                        // （工具调用前后的正文、多段内容），不能在 MessagePartsBlock 顶层共享同一个
+                        // rememberSelectionState()，否则第二个 SelectionContainer 绑定时会抛
+                        // "A SelectionState can only be bound to one SelectionContainer"。
+                        val selectionState = rememberSelectionState()
+                        val quoteMenuModifier = remember(selectionState, onQuoteText, quoteLabel) {
+                            val onQuote = onQuoteText
+                            if (onQuote == null) {
+                                Modifier
+                            } else {
+                                Modifier.appendTextContextMenuComponents {
+                                    item(key = "airko_quote_and_ask", label = quoteLabel) {
+                                        val quoted = selectionState.selectedTexts.joinToString("\n") { it.text }
+                                        close()
+                                        if (quoted.isNotBlank()) onQuote(quoted)
+                                    }
+                                }
+                            }
+                        }
                         val textContent = @Composable {
                             if (role == MessageRole.USER) {
                                 ChatMessageBubble(
