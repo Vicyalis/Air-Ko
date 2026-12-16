@@ -1,6 +1,6 @@
 # 2026-12-16 实施记录：W0–W5（"直接全部做完"）
 
-> 基线：`main @ fd1e611`（0.0.10）→ 工作分支 `feat/airko-v2-all`（尚未提交/推送）。
+> 基线：`main @ fd1e611`（0.0.10）→ 工作分支 `feat/airko-v2-all`，实现提交 **`d465548`**（未 push）。
 > 相关设计稿：`takeover/designs/2026-12-16-w0-scope-reset.md`、`takeover/designs/2026-12-16-w1-trust-fixes.md`。
 > **注意：本机没有连接 Android 设备/模拟器**；下列实现通过了编译与 JVM 单测，但虚拟屏、悬浮胶囊、Shizuku、摄像头/麦克风、真机 IME、Room 34→35 迁移等必须在真机/模拟器上实机验证后才能算"发布就绪"。文中逐项标注已验证与未验证。
 
@@ -98,5 +98,5 @@
 - [x] `:ai:testDebugUnitTest :app:testDebugUnitTest :workspace:testDebugUnitTest -x :web:buildWebUi` 全绿（239 / 600 / 48；failure 0）。
 - [x] `pnpm install` 修复 + `pnpm run build` + `assembleDebug`（含 web，`CI=true`）成功，APK 已产出。
 - [x] 更新 README 新功能/限制说明。
-- [ ] commit 到 `feat/airko-v2-all`（不 push）——待最终审阅后执行（当前工作树未提交）。
+- [x] commit 到 `feat/airko-v2-all`（`d465548`，未 push）。
 - [x] 最终报告只声称已验证的内容；真机项列为"待真机验证"。
