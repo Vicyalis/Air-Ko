@@ -77,7 +77,7 @@ import me.rerere.ui.components.Select
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * 推荐商店的列表页：某个分类（skill / prompt / quick_message / mcp）下的所有推荐条目。
+ * 推荐商店的列表页：某个分类（skill / prompt / mcp）下的所有推荐条目。
  *
  * 排序偏好在推荐源管理里持久化，来源筛选与搜索是本次会话内的临时状态。
  * 条目本身在点击后才进详情页——安装前的来源与哈希展示、首次安装确认都在后面两页完成。

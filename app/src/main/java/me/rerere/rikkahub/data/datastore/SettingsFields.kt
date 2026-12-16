@@ -107,7 +107,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // MCP
         json(MCP_SERVERS, Settings::mcpServers) { copy(mcpServers = it) },
-        json(SSH_HOSTS, Settings::sshHosts) { copy(sshHosts = it) },
 
         // WebDAV
         json(WEBDAV_CONFIG, Settings::webDavConfig) { copy(webDavConfig = it) },
@@ -144,7 +143,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 提示词注入
         json(MODE_INJECTIONS, Settings::modeInjections) { copy(modeInjections = it) },
         json(LOREBOOKS, Settings::lorebooks) { copy(lorebooks = it) },
-        json(QUICK_MESSAGES, Settings::quickMessages) { copy(quickMessages = it) },
 
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },
@@ -164,6 +162,10 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(STARTUP_TARGET, Settings::startupTarget) { copy(startupTarget = it) },
         plain(STARTUP_WORKSPACE_ID, Settings::startupWorkspaceId) { copy(startupWorkspaceId = it) },
         json(HARNESS, Settings::harness) { copy(harness = it) },
+        json(PROACTIVE, Settings::proactive) { copy(proactive = it) },
+        json(AGENT_POWER, Settings::agentPower) { copy(agentPower = it) },
+        json(FONT_LIBRARY, Settings::fontLibrary) { copy(fontLibrary = it) },
+        json(LANGUAGE_NOTES, Settings::languageNotes) { copy(languageNotes = it) },
     )
 }
 

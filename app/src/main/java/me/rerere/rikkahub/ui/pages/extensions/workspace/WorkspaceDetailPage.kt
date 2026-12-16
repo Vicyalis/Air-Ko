@@ -424,7 +424,7 @@ private fun WorkspaceBasicPage(
     onToolApprovalChange: (String, Boolean) -> Unit,
     onAllowAllToolsChange: (Boolean) -> Unit,
     onShellCompatibilityModeChange: (Boolean) -> Unit,
-    onDesktopChange: (WorkspaceDesktop, String, Int) -> Unit,
+    onDesktopChange: (WorkspaceDesktop) -> Unit,
 ) {
     val shellStatus = workspace?.shellStatus
     val installing = installProgress != null || shellStatus == WorkspaceShellStatus.INSTALLING.name
@@ -855,23 +855,15 @@ private fun RecommendedDistroCard(
 }
 
 private fun distroSummaryRes(id: String): Int = when (id) {
-    RootfsDistroCatalog.ID_ALPINE -> R.string.workspace_rootfs_distro_alpine_summary
     RootfsDistroCatalog.ID_UBUNTU -> R.string.workspace_rootfs_distro_ubuntu_summary
     RootfsDistroCatalog.ID_DEBIAN -> R.string.workspace_rootfs_distro_debian_summary
-    RootfsDistroCatalog.ID_ARCH -> R.string.workspace_rootfs_distro_arch_summary
-    RootfsDistroCatalog.ID_FEDORA -> R.string.workspace_rootfs_distro_fedora_summary
-    RootfsDistroCatalog.ID_NIX -> R.string.workspace_rootfs_distro_nix_summary
-    else -> R.string.workspace_rootfs_distro_arch_summary
+    else -> R.string.workspace_rootfs_distro_ubuntu_summary
 }
 
 private fun distroDescriptionRes(id: String): Int = when (id) {
-    RootfsDistroCatalog.ID_ALPINE -> R.string.workspace_rootfs_distro_alpine_description
     RootfsDistroCatalog.ID_UBUNTU -> R.string.workspace_rootfs_distro_ubuntu_description
     RootfsDistroCatalog.ID_DEBIAN -> R.string.workspace_rootfs_distro_debian_description
-    RootfsDistroCatalog.ID_ARCH -> R.string.workspace_rootfs_distro_arch_description
-    RootfsDistroCatalog.ID_FEDORA -> R.string.workspace_rootfs_distro_fedora_description
-    RootfsDistroCatalog.ID_NIX -> R.string.workspace_rootfs_distro_nix_description
-    else -> R.string.workspace_rootfs_distro_arch_description
+    else -> R.string.workspace_rootfs_distro_ubuntu_description
 }
 
 private fun mirrorLabelRes(mirror: RootfsMirror): Int = when (mirror) {
@@ -885,7 +877,6 @@ private fun linkLabelRes(kind: RootfsLinkKind): Int = when (kind) {
     RootfsLinkKind.WEBSITE -> R.string.workspace_rootfs_link_website
     RootfsLinkKind.DOCS -> R.string.workspace_rootfs_link_docs
     RootfsLinkKind.BROWSE -> R.string.workspace_rootfs_link_browse
-    RootfsLinkKind.STORE -> R.string.workspace_rootfs_link_store
 }
 
 @Composable

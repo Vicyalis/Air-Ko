@@ -52,89 +52,21 @@ class RootfsInstaller(
             // 压缩包按 4 倍体积估算解压后占用，再留 256MB 余量；装到一半 ENOSPC 会留下半个 rootfs
             requireFreeSpace(tempDir, archive.length() * 4 + MIN_FREE_AFTER_EXTRACT, "解压 rootfs 前")
             extractTar(archive, stagingDir, format, onProgress)
-            // Fedora 这类只发布 OCI 容器归档的发行版：把 layers 解出来当 rootfs
-            val rootfsDir = extractOciIfPresent(stagingDir, tempDir, onProgress)
             // 先在 staging 里打完补丁，再原子换位：任何一步失败都不会碰到旧 rootfs
-            patcher.patch(rootfsDir)
-            verifyLinuxRootfs(rootfsDir)
-            swapIntoPlace(rootfsDir, linuxDir)
+            patcher.patch(stagingDir)
+            verifyLinuxRootfs(stagingDir)
+            swapIntoPlace(stagingDir, linuxDir)
             onProgress(RootfsInstallProgress(stage = RootfsInstallStage.INSTALLED))
             installed = true
         } finally {
             // 失败时只清理暂存内容，绝不删除旧 linuxDir（旧实现先删再改名，杀进程就会新旧全丢）
             runCatching {
                 if (!installed) stagingDir.deleteRecursively()
-                File(tempDir, OCI_ROOTFS_DIR_NAME).deleteRecursively()
             }
             // 只有成功才丢弃压缩包: 失败时保留分片和来源标记, 下次同一地址可以续传或直接复用
             if (installed) {
                 archive.delete()
                 downloadMarkerOf(archive).delete()
-            }
-        }
-    }
-
-    /**
-     * OCI 容器归档（`index.json` + `blobs/sha256/…`）→ rootfs。
-     *
-     * Fedora 的 release 页面只提供 OCI 归档：外层 tar.xz 解开后是标准 OCI 布局，
-     * 真正的文件系统在 layers 里（gzip tar）。这里按 manifest 顺序逐层解到新的 rootfs 目录，
-     * 每层解完处理 whiteout（`.wh.` 前缀）——容器镜像用它们表达删除。
-     *
-     * 不是 OCI 布局时原样返回 [stagingDir]（普通 rootfs tarball 走这条路）。
-     */
-    private fun extractOciIfPresent(
-        stagingDir: File,
-        tempDir: File,
-        onProgress: (RootfsInstallProgress) -> Unit,
-    ): File {
-        val index = File(stagingDir, "index.json")
-        val blobsDir = File(stagingDir, "blobs/sha256")
-        if (!index.isFile || !blobsDir.isDirectory) return stagingDir
-
-        val indexText = index.readText()
-        val manifestDigest = DIGEST_REGEX
-            .find(indexText.substringAfter("\"manifests\"", indexText))
-            ?.groupValues?.get(1)
-            ?: error("OCI index.json 里找不到 manifest 摘要")
-        val manifestFile = File(blobsDir, manifestDigest)
-        require(manifestFile.isFile) { "OCI manifest blob 缺失: $manifestDigest" }
-
-        val layersSection = manifestFile.readText().substringAfter("\"layers\"", "")
-        val layerDigests = DIGEST_REGEX.findAll(layersSection).map { it.groupValues[1] }.toList()
-        require(layerDigests.isNotEmpty()) { "OCI manifest 里没有 layers" }
-
-        onProgress(RootfsInstallProgress(stage = RootfsInstallStage.EXTRACTING))
-        val rootfsDir = File(tempDir, OCI_ROOTFS_DIR_NAME)
-        rootfsDir.deleteRecursively()
-        rootfsDir.mkdirs()
-        layerDigests.forEachIndexed { index, digest ->
-            checkInterrupted()
-            val layerFile = File(blobsDir, digest)
-            require(layerFile.isFile) { "OCI layer blob 缺失: $digest" }
-            extractTar(layerFile, rootfsDir, ArchiveFormat.TAR_GZ, onProgress)
-            applyWhiteouts(rootfsDir)
-            onProgress(RootfsInstallProgress(stage = RootfsInstallStage.EXTRACTING))
-        }
-        stagingDir.deleteRecursively()
-        return rootfsDir
-    }
-
-    /** 处理容器层的 whiteout 标记：`.wh.<name>` 删除同名条目，`.wh..wh..opq` 清空所在目录。 */
-    private fun applyWhiteouts(rootfsDir: File) {
-        val entries = rootfsDir.walkTopDown().toList()
-        entries.forEach { file ->
-            val name = file.name
-            if (!name.startsWith(".wh.")) return@forEach
-            val parent = file.parentFile ?: return@forEach
-            if (name == ".wh..wh..opq") {
-                parent.listFiles()?.forEach { child ->
-                    if (child != file) child.deleteRecursively()
-                }
-                file.delete()
-            } else {
-                File(parent, name.removePrefix(".wh.")).deleteRecursively()
-                file.delete()
             }
         }
     }
@@ -684,7 +616,7 @@ class RootfsInstaller(
         }
     }
 
-    // 根目录条目 (如 Alpine minirootfs 开头的 "./") 规范化后为空串, 由调用方跳过
+    // 根目录条目 (如以 "./" 开头的 rootfs 条目) 规范化后为空串, 由调用方跳过
     private fun normalizeTarPath(path: String): String {
         require(!path.contains('\u0000')) { "Rootfs entry path contains invalid character" }
         val segments = path
@@ -778,12 +710,6 @@ private const val MIN_FREE_AFTER_EXTRACT = 256L * 1024 * 1024
         private const val READ_TIMEOUT_MS = 60_000
         private val SHA256_HEX = Regex("[0-9a-f]{64}")
         private val HEX_DIGITS = "0123456789abcdef".toCharArray()
-
-        /** OCI 解包时的临时 rootfs 目录名（与 staging 同级）。 */
-        private const val OCI_ROOTFS_DIR_NAME = "rootfs-oci"
-
-        /** OCI 的 blob 摘要：`"digest":"sha256:<64 hex>"`。 */
-        private val DIGEST_REGEX = Regex("\"digest\"\\s*:\\s*\"sha256:([0-9a-f]{64})\"")
     }
 }
 

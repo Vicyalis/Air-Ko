@@ -3,7 +3,6 @@ package me.rerere.rikkahub.data.sync.terminal
 import kotlinx.serialization.Serializable
 import me.rerere.workspace.RootfsDistroCatalog
 import me.rerere.workspace.WorkspaceDesktop
-import me.rerere.workspace.WorkspaceDesktopCatalog
 import java.io.File
 
 /**
@@ -18,8 +17,6 @@ data class TerminalWorkspaceInfo(
     val name: String,
     val root: String,
     val desktop: String = WorkspaceDesktop.NONE.id,
-    val desktopCustomCommand: String = "",
-    val desktopCustomPort: Int = 0,
     val shellCompatibilityMode: Boolean = false,
     val distroId: String? = null,
 )
@@ -90,12 +87,8 @@ object TerminalDistroDetector {
     }
 
     private fun distroIdOf(id: String): String? = when (id) {
-        RootfsDistroCatalog.ID_ALPINE -> RootfsDistroCatalog.ID_ALPINE
         RootfsDistroCatalog.ID_UBUNTU -> RootfsDistroCatalog.ID_UBUNTU
         RootfsDistroCatalog.ID_DEBIAN -> RootfsDistroCatalog.ID_DEBIAN
-        "arch", "archarm", "archlinux" -> RootfsDistroCatalog.ID_ARCH
-        RootfsDistroCatalog.ID_FEDORA -> RootfsDistroCatalog.ID_FEDORA
-        "nixos" -> RootfsDistroCatalog.ID_NIX
         else -> null
     }
 }
@@ -112,8 +105,6 @@ internal fun TerminalWorkspaceInfo.normalized(): TerminalWorkspaceInfo {
         name = name.trim().ifBlank { "Workspace" }.take(128),
         root = normalizedRoot,
         desktop = WorkspaceDesktop.fromId(desktop).id,
-        desktopCustomCommand = desktopCustomCommand.trim().take(4096),
-        desktopCustomPort = desktopCustomPort.takeIf { WorkspaceDesktopCatalog.isValidPort(it) } ?: 0,
         distroId = distroId?.let { RootfsDistroCatalog.find(it)?.id },
     )
 }

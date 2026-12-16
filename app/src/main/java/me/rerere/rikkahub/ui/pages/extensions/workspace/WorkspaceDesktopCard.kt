@@ -60,7 +60,7 @@ import org.koin.compose.koinInject
 @Composable
 internal fun WorkspaceDesktopCard(
     workspace: WorkspaceEntity?,
-    onDesktopChange: (WorkspaceDesktop, String, Int) -> Unit,
+    onDesktopChange: (WorkspaceDesktop) -> Unit,
 ) {
     val manager: WorkspaceDesktopManager = koinInject()
     val navController = LocalNavController.current
@@ -76,13 +76,8 @@ internal fun WorkspaceDesktopCard(
     var showPicker by rememberSaveable(workspaceId) { mutableStateOf(false) }
     var logPath by rememberSaveable(workspaceId) { mutableStateOf<String?>(null) }
 
-    // 进入页面探一次; 改了方案 (实体的三个字段变化) 再探一次
-    LaunchedEffect(
-        workspaceId,
-        workspace?.desktop,
-        workspace?.desktopCustomCommand,
-        workspace?.desktopCustomPort,
-    ) {
+    // 进入页面探一次; 改了方案 (实体 desktop 字段变化) 再探一次
+    LaunchedEffect(workspaceId, workspace?.desktop) {
         if (workspaceId.isNotEmpty()) manager.refresh(workspaceId)
     }
 
@@ -295,11 +290,9 @@ internal fun WorkspaceDesktopCard(
     if (showPicker) {
         DesktopSchemePickerDialog(
             initialDesktop = scheme,
-            initialCommand = workspace?.desktopCustomCommand.orEmpty(),
-            initialPort = workspace?.desktopCustomPort ?: 0,
             onDismiss = { showPicker = false },
-            onConfirm = { desktop, command, port ->
-                onDesktopChange(desktop, command, port)
+            onConfirm = { desktop ->
+                onDesktopChange(desktop)
                 showPicker = false
             },
         )

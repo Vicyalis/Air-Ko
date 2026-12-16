@@ -99,11 +99,13 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.backup.components.TerminalRestoreOverlay
+import me.rerere.rikkahub.ui.pages.agent.AgentLabPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
+import me.rerere.rikkahub.ui.pages.dsh.DshCompatPage
+import me.rerere.rikkahub.ui.pages.font.FontLanguagePage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.plugins.PluginsPage
-import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
 import me.rerere.rikkahub.ui.pages.extensions.recommend.RecommendDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.recommend.RecommendInstallPage
 import me.rerere.rikkahub.ui.pages.extensions.recommend.RecommendListPage
@@ -139,7 +141,6 @@ import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.HarnessSettingPage
-import me.rerere.rikkahub.ui.pages.setting.SshHostsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderPage
@@ -151,6 +152,8 @@ import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.ModelPricePage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
+import me.rerere.rikkahub.ui.pages.usage.UsageLedgerPage
+import me.rerere.rikkahub.ui.pages.virtualscreen.VirtualScreenPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
@@ -164,6 +167,7 @@ import kotlin.uuid.Uuid
 private const val TAG = "RouteActivity"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
+private const val ACTION_OPEN_VIRTUAL_SCREEN = "me.rerere.rikkahub.action.OPEN_VIRTUAL_SCREEN"
 
 class RouteActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -259,6 +263,7 @@ class RouteActivity : ComponentActivity() {
         }
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
+            ACTION_OPEN_VIRTUAL_SCREEN -> Screen.VirtualScreen
             ACTION_MEDIA_CREATION -> {
                 openNewMediaCreation(backStack)
                 null
@@ -551,10 +556,6 @@ class RouteActivity : ComponentActivity() {
                                 HarnessSettingPage()
                             }
 
-                            entry<Screen.SshHosts> {
-                                SshHostsPage()
-                            }
-
                             entry<Screen.SettingSearch> {
                                 SettingSearchPage()
                             }
@@ -606,10 +607,6 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Log> {
                                 LogPage()
-                            }
-
-                            entry<Screen.QuickMessages> {
-                                QuickMessagesPage()
                             }
 
                             entry<Screen.Prompts> {
@@ -678,6 +675,32 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.ModelPricing> {
                                 ModelPricePage()
+                            }
+
+                            entry<Screen.VirtualScreen> {
+                                VirtualScreenPage()
+                            }
+
+                            entry<Screen.AgentLab> {
+                                val navController = LocalNavController.current
+                                AgentLabPage(
+                                    onOpenVirtualScreen = { navController.navigate(Screen.VirtualScreen) },
+                                    onOpenUsage = { navController.navigate(Screen.UsageLedger) },
+                                    onOpenFonts = { navController.navigate(Screen.FontLanguage) },
+                                    onOpenDshCompat = { navController.navigate(Screen.DshCompat) },
+                                )
+                            }
+
+                            entry<Screen.UsageLedger> {
+                                UsageLedgerPage()
+                            }
+
+                            entry<Screen.FontLanguage> {
+                                FontLanguagePage()
+                            }
+
+                            entry<Screen.DshCompat> {
+                                DshCompatPage()
                             }
                         }
                     )
@@ -834,9 +857,6 @@ sealed interface Screen : NavKey {
     data object Harness : Screen
 
     @Serializable
-    data object SshHosts : Screen
-
-    @Serializable
     data object ModelPricing : Screen
 
     @Serializable
@@ -872,14 +892,28 @@ sealed interface Screen : NavKey {
     @Serializable
     data object SettingDeviceControlAudit : Screen
 
+    /** 后台 Shizuku 虚拟屏与预览/直接触摸控制 */
+    @Serializable
+    data object VirtualScreen : Screen
+
+    /** 虚拟屏/灵动岛/主动助手/熄屏后台/子智能体/用量等开关入口 */
+    @Serializable
+    data object AgentLab : Screen
+
+    @Serializable
+    data object UsageLedger : Screen
+
+    @Serializable
+    data object FontLanguage : Screen
+
+    @Serializable
+    data object DshCompat : Screen
+
     @Serializable
     data object Debug : Screen
 
     @Serializable
     data object Log : Screen
-
-    @Serializable
-    data object QuickMessages : Screen
 
     @Serializable
     data object Prompts : Screen

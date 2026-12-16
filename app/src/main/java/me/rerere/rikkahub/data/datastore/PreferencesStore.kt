@@ -38,6 +38,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import me.rerere.rikkahub.data.model.Assistant
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
@@ -77,6 +78,7 @@ private fun createSettingsDataStore(context: Context): DataStore<Preferences> {
             PreferenceStoreV2Migration(),
             PreferenceStoreV3Migration(),
             PreferenceStoreV4Migration(),
+            PreferenceStoreV5Migration(),
         ),
         produceFile = { file },
     )
@@ -140,7 +142,6 @@ class SettingsStore internal constructor(
 
         // MCP
         val MCP_SERVERS = stringPreferencesKey("mcp_servers")
-    val SSH_HOSTS = stringPreferencesKey("ssh_hosts")
 
         // WebDAV
         val WEBDAV_CONFIG = stringPreferencesKey("webdav_config")
@@ -172,7 +173,6 @@ class SettingsStore internal constructor(
         // 提示词注入
         val MODE_INJECTIONS = stringPreferencesKey("mode_injections")
         val LOREBOOKS = stringPreferencesKey("lorebooks")
-        val QUICK_MESSAGES = stringPreferencesKey("quick_messages")
 
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")
@@ -197,6 +197,10 @@ class SettingsStore internal constructor(
         val STARTUP_TARGET = stringPreferencesKey("startup_target")
         val STARTUP_WORKSPACE_ID = stringPreferencesKey("startup_workspace_id")
         val HARNESS = stringPreferencesKey("harness")
+        val PROACTIVE = stringPreferencesKey("proactive")
+        val AGENT_POWER = stringPreferencesKey("agent_power")
+        val FONT_LIBRARY = stringPreferencesKey("font_library")
+        val LANGUAGE_NOTES = stringPreferencesKey("language_notes")
 
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
         internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
@@ -346,13 +350,11 @@ class SettingsStore internal constructor(
         assistantId: Uuid,
         modeInjectionIds: Set<Uuid>,
         lorebookIds: Set<Uuid>,
-        quickMessageIds: Set<Uuid> = emptySet(),
     ) {
         updateAssistant(assistantId) {
             it.copy(
                 modeInjectionIds = modeInjectionIds,
                 lorebookIds = lorebookIds,
-                quickMessageIds = quickMessageIds,
             )
         }
     }

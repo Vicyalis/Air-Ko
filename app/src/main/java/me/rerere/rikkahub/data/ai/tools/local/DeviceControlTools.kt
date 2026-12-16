@@ -30,6 +30,7 @@ import kotlinx.serialization.json.booleanOrNull
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.agentcontrol.AgentPointer
 import me.rerere.rikkahub.device.DeviceControlService
 import me.rerere.rikkahub.device.DeviceControlState
 import me.rerere.rikkahub.device.DeviceControlSessionGuard
@@ -79,6 +80,21 @@ import java.io.File
 private const val DEVICE_APPROVAL_DEFAULT = true
 
 /**
+ * 设备控制工具是否需要「执行前询问」（纯函数，便于单测）。
+ *
+ * - 全局 `deviceAgentAutoApprove=true` 时一律免确认（全局优先于单工具覆盖）；
+ * - 否则按单工具覆盖值，没有覆盖时用工具默认值（只读工具默认不打扰）。
+ *
+ * 工作区 `allowAllTools` 不是这里的输入：它只作用于工作区文件/shell 工具，
+ * 不再通过 LocalTools 的 deviceAutoApprove 隐式放行设备控制（A1.1）。
+ */
+internal fun deviceControlNeedsApproval(
+    globalAutoApprove: Boolean,
+    perToolOverride: Boolean? = null,
+    requiredByDefault: Boolean = DEVICE_APPROVAL_DEFAULT,
+): Boolean = if (globalAutoApprove) false else (perToolOverride ?: requiredByDefault)
+
+/**
  * 免确认的只读工具名单（与各 builder 是否设置 needsApproval 保持一致）——
  * 设置页显示每个工具的「执行前询问」默认状态时用它。
  */
@@ -99,6 +115,15 @@ internal class DeviceControlTools(
     private val context: Context,
     private val settingsStore: SettingsStore,
 ) {
+    /**
+     * 第 10 条：AI 操作主屏时在真实点击点绘制一个短暂的"鼠标"指针（由 AgentControlService
+     * 的不可触摸悬浮层绘制，不拦截用户触摸）。坐标是主屏像素坐标。
+     */
+    private fun showMainPointer(x: Int, y: Int, label: String) {
+        val metrics = context.resources.displayMetrics
+        AgentPointer.showMain(x.toFloat(), y.toFloat(), metrics.widthPixels, metrics.heightPixels, label)
+    }
+
     private val statusTool by lazy { buildDeviceStatusTool() }
     private val uiTool by lazy { buildDeviceUiTool() }
     private val tapTool by lazy { buildDeviceTapTool() }
@@ -176,7 +201,12 @@ internal class DeviceControlTools(
             DeviceControlPrefs.toolApprovalOverrides(context)[name]
         }.getOrNull() ?: return this
         return copy(
-            needsApproval = { !settingsStore.settingsFlow.value.deviceAgentAutoApprove && override },
+            needsApproval = {
+                deviceControlNeedsApproval(
+                    globalAutoApprove = settingsStore.settingsFlow.value.deviceAgentAutoApprove,
+                    perToolOverride = override,
+                )
+            },
         )
     }
 
@@ -208,7 +238,10 @@ internal class DeviceControlTools(
 
     /** 免确认开关打开时全部放行；否则按每个工具的默认值。 */
     private fun approval(requiredByDefault: Boolean): (JsonElement) -> Boolean = {
-        requiredByDefault && !settingsStore.settingsFlow.value.deviceAgentAutoApprove
+        deviceControlNeedsApproval(
+            globalAutoApprove = settingsStore.settingsFlow.value.deviceAgentAutoApprove,
+            requiredByDefault = requiredByDefault,
+        )
     }
 
     private fun buildDeviceStatusTool(): Tool = Tool(
@@ -357,6 +390,7 @@ internal class DeviceControlTools(
             val duration = params["duration_ms"]?.jsonPrimitive?.intOrNull?.toLong()
                 ?: if (longPress) 650L else 50L
             withDeviceService { service ->
+                showMainPointer(x, y, if (longPress) "长按" else "点击")
                 val ok = service.deviceTap(x.toFloat(), y.toFloat(), duration)
                 listOf(
                     UIMessagePart.Text(
@@ -404,9 +438,11 @@ internal class DeviceControlTools(
             val endY = params["end_y"]?.jsonPrimitive?.intOrNull ?: error("end_y is required")
             val duration = (params["duration_ms"]?.jsonPrimitive?.intOrNull ?: 300).toLong()
             withDeviceService { service ->
+                showMainPointer(startX, startY, "拖动")
                 val ok = service.deviceSwipe(
                     startX.toFloat(), startY.toFloat(), endX.toFloat(), endY.toFloat(), duration
                 )
+                showMainPointer(endX, endY, "拖动")
                 listOf(
                     UIMessagePart.Text(
                         deviceActionResult(
@@ -1121,6 +1157,7 @@ internal class DeviceControlTools(
             val y = params["y"]?.jsonPrimitive?.intOrNull ?: error("y is required")
             val ms = (params["ms"]?.jsonPrimitive?.intOrNull ?: 800).toLong().coerceIn(400L, 10_000L)
             withDeviceService { service ->
+                showMainPointer(x, y, "长按")
                 val ok = service.deviceTap(x.toFloat(), y.toFloat(), ms)
                 listOf(
                     UIMessagePart.Text(

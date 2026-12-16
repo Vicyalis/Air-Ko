@@ -33,7 +33,6 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 enum class RecommendType(val wire: String) {
     SKILL("skill"),
     PROMPT("prompt"),
-    QUICK_MESSAGE("quick_message"),
     MCP("mcp"),
 
     /** DeepSeek Harness（DSH）生态插件；安装路径由 [RecommendEntry.dshKind] 决定。 */

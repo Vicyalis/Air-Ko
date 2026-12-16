@@ -139,8 +139,8 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
             initialName = "",
             existingNames = workspaces.map { it.name.trim() }.toSet(),
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, desktop, command, port ->
-                vm.create(name, desktop, command, port)
+            onConfirm = { name, desktop ->
+                vm.create(name, desktop)
                 showAddDialog = false
             },
         )
@@ -152,11 +152,9 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
             initialName = workspace.name,
             existingNames = workspaces.filter { it.id != workspace.id }.map { it.name.trim() }.toSet(),
             initialDesktop = workspace.desktopScheme(),
-            initialCommand = workspace.desktopCustomCommand,
-            initialPort = workspace.desktopCustomPort,
             onDismiss = { editTarget = null },
-            onConfirm = { name, desktop, command, port ->
-                vm.updateWorkspace(workspace, name, desktop, command, port)
+            onConfirm = { name, desktop ->
+                vm.updateWorkspace(workspace, name, desktop)
                 editTarget = null
             },
         )
@@ -348,15 +346,11 @@ private fun EditWorkspaceDialog(
     initialName: String,
     existingNames: Set<String>,
     initialDesktop: WorkspaceDesktop = WorkspaceDesktop.NONE,
-    initialCommand: String = "",
-    initialPort: Int = 0,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, desktop: WorkspaceDesktop, command: String, port: Int) -> Unit,
+    onConfirm: (name: String, desktop: WorkspaceDesktop) -> Unit,
 ) {
     var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     var desktop by rememberSaveable(initialDesktop) { mutableStateOf(initialDesktop) }
-    var command by rememberSaveable(initialCommand) { mutableStateOf(initialCommand) }
-    var port by rememberSaveable(initialPort) { mutableStateOf(initialPort) }
     var showDesktopPicker by rememberSaveable { mutableStateOf(false) }
     val trimmedName = name.trim()
     val isDuplicate = trimmedName.isNotEmpty() && trimmedName in existingNames
@@ -365,13 +359,9 @@ private fun EditWorkspaceDialog(
     if (showDesktopPicker) {
         DesktopSchemePickerDialog(
             initialDesktop = desktop,
-            initialCommand = command,
-            initialPort = port,
             onDismiss = { showDesktopPicker = false },
-            onConfirm = { picked, pickedCommand, pickedPort ->
+            onConfirm = { picked ->
                 desktop = picked
-                command = pickedCommand
-                port = pickedPort
                 showDesktopPicker = false
             },
         )
@@ -402,7 +392,7 @@ private fun EditWorkspaceDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(trimmedName, desktop, command, port) },
+                onClick = { onConfirm(trimmedName, desktop) },
                 enabled = name.isNotBlank() && !isDuplicate,
             ) {
                 Text(stringResource(R.string.common_save))

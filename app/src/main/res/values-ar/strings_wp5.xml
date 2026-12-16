@@ -14,11 +14,6 @@
   <string name="wp5_desktop_card_desc">يُنزَّل كل شيء ويُثبَّت داخل rootfs عند الحاجة؛ لا يتضمن التطبيق أي برامج مكتبية مدمجة.</string>
   <string name="wp5_desktop_card_incomplete">هذا النمط من سطح المكتب غير مكتمل الإعداد. اضغط على النمط أعلاه لإكمال الإعداد.</string>
   <string name="wp5_desktop_card_title">سطح مكتب مساحة العمل</string>
-  <string name="wp5_desktop_custom_command_label">أمر التشغيل</string>
-  <string name="wp5_desktop_custom_command_placeholder">مثال: python3 -m http.server 8000</string>
-  <string name="wp5_desktop_custom_command_required">النمط المخصص يتطلب أمر تشغيل.</string>
-  <string name="wp5_desktop_custom_port_error">أدخل منفذًا بين 1 و65535.</string>
-  <string name="wp5_desktop_custom_port_label">المنفذ</string>
   <string name="wp5_desktop_download_progress">تنزيل %1$d%% (%2$s / %3$s)</string>
   <string name="wp5_desktop_download_progress_unknown">جارٍ التنزيل… %1$s حتى الآن</string>
   <string name="wp5_desktop_estimate">تنزيل %1$s تقريبًا · نحو %2$d دقيقة</string>
@@ -58,15 +53,9 @@
   <string name="wp5_desktop_row_scheme">نمط سطح المكتب</string>
   <string name="wp5_desktop_row_status">حالة سطح المكتب</string>
   <string name="wp5_desktop_scheme_code_server">code-server</string>
-  <string name="wp5_desktop_scheme_custom">مخصّص</string>
-  <string name="wp5_desktop_scheme_jupyter">JupyterLab</string>
   <string name="wp5_desktop_scheme_none">معطَّل</string>
-  <string name="wp5_desktop_scheme_novnc">سطح المكتب (noVNC)</string>
   <string name="wp5_desktop_scheme_summary_code_server">VS Code في المتصفح لتحرير /workspace مباشرة.</string>
-  <string name="wp5_desktop_scheme_summary_custom">تشغيل أمرك الخاص كخدمة مكتبية دائمة.</string>
-  <string name="wp5_desktop_scheme_summary_jupyter">دفاتر JupyterLab لـ /workspace.</string>
   <string name="wp5_desktop_scheme_summary_none">دون سطح مكتب؛ توفر مساحة العمل الطرفية فقط.</string>
-  <string name="wp5_desktop_scheme_summary_novnc">سطح مكتب Linux خفيف (Fluxbox) في المتصفح عبر noVNC.</string>
   <string name="wp5_desktop_status_installed">مثبَّت</string>
   <string name="wp5_desktop_status_not_configured">غير مضبوط</string>
   <string name="wp5_desktop_status_not_installed">غير مثبَّت</string>

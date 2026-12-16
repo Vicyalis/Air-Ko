@@ -3,12 +3,10 @@
     <!-- WP9 recommendation store -->
     <string name="wp9_title_skill">Recommended Skills</string>
     <string name="wp9_title_prompt">Recommended Prompts</string>
-    <string name="wp9_title_quick_message">Recommended Quick Messages</string>
     <string name="wp9_title_mcp">Recommended MCP Servers</string>
     <string name="wp9_fab_recommend">Recommend store</string>
     <string name="wp9_type_skill">Skill</string>
     <string name="wp9_type_prompt">Prompt</string>
-    <string name="wp9_type_quick_message">Quick Message</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

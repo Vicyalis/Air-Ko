@@ -35,7 +35,9 @@ ChatService.sendMessage()
             │       ├── 构建 internalMessages
             │       │       ├── System message（系统提示 + 记忆 + tool.systemPrompt）
             │       │       ├── limitContext() 按 contextMessageLimit 阶梯式裁剪历史
-            │       │       └── InputTransformers 管道
+            │       │       ├── InputTransformers 管道（模式/workspace 提醒等 system 注入）
+            │       │       └── trimContextPreservingSystem() 按 tokenBudget 裁剪普通历史；
+            │       │           system 与 checkpoint 永不裁剪（预算不足时只保留最少历史尾巴）
             │       ├── 构建 TextGenerationParams
             │       └── 调用 Provider
             │               ├── stream=true → providerImpl.streamText() 逐 chunk emit
@@ -166,6 +168,32 @@ Pending ──── 用户操作 ────► Approved → 执行工具
 
 审批流程由 `ChatService.handleToolApproval()` 触发，更新状态后重新调用 `handleMessageComplete()`，`GenerationHandler` 检测到
 `canResumeExecution` 的 Tool 后直接跳过本轮生成，进入工具执行阶段。
+
+#### 同轮工具批（A1.4）
+
+最后一个 assistant 消息里的全部未执行 Tool 是一个最小执行单元（`ToolBatchPolicy.kt`）：
+
+- 批内任意工具为 `Pending`，或本次判定 `Auto && needsApproval` 新转 `Pending` → **整批不执行**，
+  状态写回消息后结束本轮，等用户审批（同批的 Auto 工具也不提前执行）；
+- 无任何 `Pending` 且有未执行工具 → **整批按 parts 原始顺序各执行一次**（含 Auto / Approved / Denied / Answered），
+  Denied 写统一 error 结果、Answered 使用答案，其余真正调用工具；结果按 `toolCallId` 原地写回，每个 callId 至多一次；
+- 没有未执行工具 → 正常进入下一次模型请求或结束生成。
+
+#### 流式失败与重试（A1.3）
+
+流式请求的 `onFailure` 统一走 `me.rerere.ai.util.resolveStreamingFailure()`：只要拿到非 2xx 响应，
+就保留状态码与 `Retry-After`（即使错误体是 JSON，也优先取供应商 detail）返回 `HttpStatusException`。
+`GenerationLoop.awaitNetworkRetryOrThrow` 会沿异常 cause 链找 `HttpStatusException`，
+状态码属于 408/409/425/429/500/502/503/504/529 时按 `Retry-After`（上限 60s）或指数退避重试；
+4xx 其余状态不重试，**已产出 token 后绝不自动重放**。
+
+#### 中断工具封存（24 止血）
+
+`ChatService` 在重新生成前不再删除"含未执行工具"的 assistant 消息（旧 `checkInvalidMessages`），
+而是调用 `sealInterruptedAssistants()`（`InterruptedToolSeal.kt`）：保留正文/推理/附件与历史位置，
+只给无法恢复的未执行工具写回 `{"status":"cancelled","error":"Interrupted before tool execution; not executed."}`
+使 `isExecuted=true`。有 `Pending` 或 `canResumeExecution`（Approved/Denied/Answered）工具的节点保持原样，
+交给审批等待与工具批恢复逻辑。`finishInterruptedPendingTools()` 使用同一套封存逻辑。
 
 ### 工具输出截断
 

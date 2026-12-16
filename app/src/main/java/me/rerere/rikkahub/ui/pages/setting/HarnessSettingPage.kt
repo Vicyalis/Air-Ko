@@ -75,21 +75,13 @@ fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
             if (harness.customEnabled) {
                 item {
                     CardGroup {
+                        // W3（第 3 条）：内建步数/工具调用数硬上限已取消，循环由真实结束、用户停止、
+                        // 等待审批或上下文/并发资源阀门决定。maxSteps 字段仅为旧配置兼容保留，不再生效。
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.harness_max_steps)) },
-                            supportingContent = { Text(stringResource(R.string.harness_max_steps_desc)) },
-                            trailingContent = { CardGroupValue("${harness.maxSteps}") },
-                        ) {
-                            Slider(
-                                value = harness.maxSteps.toFloat(),
-                                onValueChange = { value ->
-                                    update { it.copy(maxSteps = value.toInt()) }
-                                },
-                                valueRange = 8f..128f,
-                                steps = 59,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                            headlineContent = { Text("工具循环步数") },
+                            supportingContent = { Text("已取消内建上限（DSH 式）：可一直执行到任务完成、你点击停止、等待审批或触发上下文/子智能体资源阀门；再也不会在 32 步时静默结束。") },
+                            trailingContent = { CardGroupValue("无上限") },
+                        ) {}
                         formItem(
                             headlineContent = { Text(stringResource(R.string.harness_context_budget)) },
                             supportingContent = { Text(stringResource(R.string.harness_context_budget_desc)) },

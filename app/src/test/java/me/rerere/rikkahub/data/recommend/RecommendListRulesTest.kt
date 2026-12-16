@@ -147,7 +147,8 @@ class RecommendListRulesTest {
 
     @Test
     fun `wire parsing tolerates case and blanks`() {
-        assertEquals(RecommendType.QUICK_MESSAGE, RecommendType.fromWire(" QUICK_MESSAGE "))
+        assertEquals(RecommendType.PLUGIN, RecommendType.fromWire(" PLUGIN "))
+        assertEquals(null, RecommendType.fromWire("quick_message"))
         assertEquals(null, RecommendType.fromWire(""))
         assertEquals(null, RecommendType.fromWire(null))
         assertEquals(InstallKind.NPX, InstallKind.fromWire("NPX"))

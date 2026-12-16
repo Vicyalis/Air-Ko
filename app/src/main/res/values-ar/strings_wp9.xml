@@ -3,12 +3,10 @@
     <!-- WP9 متجر التوصيات -->
     <string name="wp9_title_skill">مهارات موصى بها</string>
     <string name="wp9_title_prompt">مطالبات موصى بها</string>
-    <string name="wp9_title_quick_message">رسائل سريعة موصى بها</string>
     <string name="wp9_title_mcp">خوادم MCP موصى بها</string>
     <string name="wp9_fab_recommend">متجر التوصيات</string>
     <string name="wp9_type_skill">مهارة</string>
     <string name="wp9_type_prompt">مطالبة</string>
-    <string name="wp9_type_quick_message">رسالة سريعة</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

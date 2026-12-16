@@ -268,6 +268,66 @@ fun List<UIMessage>.limitContextByTokens(budget: Int): List<UIMessage> {
 
 private const val CONTEXT_TOKEN_KEEP_RATIO = 0.6f
 
+/**
+ * 保护 system 与上下文检查点的 token 预算裁剪。
+ *
+ * 与 [limitContextByTokens] 不同，[MessageRole.SYSTEM] 消息（人设、记忆、工具提示、
+ * 插件/模式注入、workspace 提醒等）永不参与裁剪：先扣除它们的 token，剩余预算只用于
+ * 裁剪普通历史，最后再按原始顺序合并两者（不重排、不丢 system）。
+ *
+ * checkpoint 的既有保护逻辑保持不变（最后一个检查点及其之后的尾巴）。
+ *
+ * 极端情况：system 自身就超出预算时，仍保留全部 system，并只保留最少必要的历史尾巴
+ * （按 [alignContextStart] 回退到安全边界，避免把工具调用与结果/用户消息拆开）。
+ * 宁可请求被供应商以 400 拒绝让用户看见，也不静默丢掉 system 让模型"失忆"。
+ *
+ * @param budget 本次请求允许的估算 token 上限，小于等于 0 表示不限制
+ */
+fun List<UIMessage>.trimContextPreservingSystem(budget: Int): List<UIMessage> {
+    if (budget <= 0 || isEmpty()) return this
+    if (sumOf { it.estimateTokens() } <= budget) return this
+
+    val systemMessages = filter { it.role == MessageRole.SYSTEM }
+    if (systemMessages.isEmpty()) return limitContextByTokens(budget)
+
+    val history = filter { it.role != MessageRole.SYSTEM }
+    val systemTokens = systemMessages.sumOf { it.estimateTokens() }
+    val historyBudget = budget - systemTokens
+    val keptHistory: List<UIMessage> = when {
+        history.isEmpty() -> emptyList()
+        historyBudget > 0 -> history.limitContextByTokens(historyBudget)
+        else -> {
+            // system 已占满/超出预算：历史只保留最小必要尾巴。
+            // 若最后一个检查点在尾巴之前，按现有 checkpoint 保护逻辑一并保留。
+            val checkpointIndex = history.indexOfLast { it.isContextCheckpoint }
+            val tailStart = history.alignContextStart(history.lastIndex)
+            if (checkpointIndex in 0 until tailStart) {
+                listOf(history[checkpointIndex]) + history.subList(tailStart, history.size)
+            } else {
+                history.subList(tailStart, history.size)
+            }
+        }
+    }
+    if (keptHistory.size == history.size) return this
+
+    // 按原始顺序合并：system 全部保留，普通历史只保留裁剪结果（不重排）
+    val result = ArrayList<UIMessage>(systemMessages.size + keptHistory.size)
+    var historyIndex = 0
+    var keptIndex = 0
+    for (message in this) {
+        if (message.role == MessageRole.SYSTEM) {
+            result += message
+        } else {
+            if (keptIndex < keptHistory.size && keptHistory[keptIndex] === history[historyIndex]) {
+                result += message
+                keptIndex++
+            }
+            historyIndex++
+        }
+    }
+    return result
+}
+
 private fun List<UIMessage>.limitMessageCount(limit: Int): List<UIMessage> {
     if (limit <= 0 || this.size <= limit) return this
 

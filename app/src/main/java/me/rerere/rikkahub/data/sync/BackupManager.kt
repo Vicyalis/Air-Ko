@@ -160,8 +160,6 @@ class BackupManager(
         name = name,
         root = root,
         desktop = desktop,
-        desktopCustomCommand = desktopCustomCommand,
-        desktopCustomPort = desktopCustomPort,
         shellCompatibilityMode = shellCompatibilityMode,
         distroId = workspaceLinuxDir(root)?.let { TerminalDistroDetector.detect(it) },
     )

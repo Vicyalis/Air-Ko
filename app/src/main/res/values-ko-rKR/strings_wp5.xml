@@ -14,11 +14,6 @@
   <string name="wp5_desktop_card_desc">모든 구성 요소를 rootfs 안에 필요할 때 다운로드해 설치합니다. 앱에는 아무것도 내장되어 있지 않습니다.</string>
   <string name="wp5_desktop_card_incomplete">이 데스크톱 방식은 설정이 완료되지 않았습니다. 위의 방식을 눌러 마저 설정하세요.</string>
   <string name="wp5_desktop_card_title">워크스페이스 데스크톱</string>
-  <string name="wp5_desktop_custom_command_label">실행 명령</string>
-  <string name="wp5_desktop_custom_command_placeholder">예: python3 -m http.server 8000</string>
-  <string name="wp5_desktop_custom_command_required">사용자 정의 방식에는 실행 명령이 필요합니다.</string>
-  <string name="wp5_desktop_custom_port_error">1–65535 사이의 포트를 입력하세요.</string>
-  <string name="wp5_desktop_custom_port_label">포트</string>
   <string name="wp5_desktop_download_progress">다운로드 중 %1$d%% (%2$s / %3$s)</string>
   <string name="wp5_desktop_download_progress_unknown">다운로드 중… %1$s 받음</string>
   <string name="wp5_desktop_estimate">다운로드 약 %1$s · 약 %2$d분</string>
@@ -58,15 +53,9 @@
   <string name="wp5_desktop_row_scheme">데스크톱 방식</string>
   <string name="wp5_desktop_row_status">데스크톱 상태</string>
   <string name="wp5_desktop_scheme_code_server">code-server</string>
-  <string name="wp5_desktop_scheme_custom">사용자 정의</string>
-  <string name="wp5_desktop_scheme_jupyter">JupyterLab</string>
   <string name="wp5_desktop_scheme_none">사용 안 함</string>
-  <string name="wp5_desktop_scheme_novnc">데스크톱(noVNC)</string>
   <string name="wp5_desktop_scheme_summary_code_server">브라우저에서 쓰는 VS Code. /workspace를 바로 편집합니다.</string>
-  <string name="wp5_desktop_scheme_summary_custom">내 명령을 상주 데스크톱 서비스로 실행합니다.</string>
-  <string name="wp5_desktop_scheme_summary_jupyter">/workspace를 위한 JupyterLab 노트북.</string>
   <string name="wp5_desktop_scheme_summary_none">데스크톱을 켜지 않으며 워크스페이스는 터미널만 제공합니다.</string>
-  <string name="wp5_desktop_scheme_summary_novnc">noVNC를 통해 브라우저에서 사용하는 경량 Linux 데스크톱(Fluxbox).</string>
   <string name="wp5_desktop_status_installed">설치됨</string>
   <string name="wp5_desktop_status_not_configured">미설정</string>
   <string name="wp5_desktop_status_not_installed">미설치</string>

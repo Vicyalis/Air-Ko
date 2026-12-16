@@ -25,16 +25,12 @@ class WorkspaceVM(
     fun create(
         name: String,
         desktop: WorkspaceDesktop = WorkspaceDesktop.NONE,
-        customCommand: String = "",
-        customPort: Int = 0,
     ) {
         viewModelScope.launch {
             runCatching {
                 repository.create(
                     name = name,
                     desktop = desktop,
-                    desktopCustomCommand = customCommand,
-                    desktopCustomPort = customPort,
                 )
             }
         }
@@ -54,13 +50,11 @@ class WorkspaceVM(
         workspace: WorkspaceEntity,
         name: String,
         desktop: WorkspaceDesktop,
-        customCommand: String,
-        customPort: Int,
     ) {
         viewModelScope.launch {
             runCatching {
                 repository.rename(workspace.id, name)
-                repository.updateDesktop(workspace.id, desktop, customCommand, customPort)
+                repository.updateDesktop(workspace.id, desktop)
             }
         }
     }

@@ -14,12 +14,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
@@ -29,14 +35,21 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.util.HttpStatusException
 import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.util.isRetryableProviderFailure
+import me.rerere.ai.util.retryAfterMillisFromChain
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.handleTextGenerationResult
 import me.rerere.ai.ui.limitContext
-import me.rerere.ai.ui.limitContextByTokens
+import me.rerere.ai.ui.estimateTokens
+import me.rerere.ai.ui.trimContextPreservingSystem
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
+import me.rerere.rikkahub.data.ai.prompts.buildAgentPolicyPrompt
+import me.rerere.rikkahub.data.ai.subagent.SubagentRegistry
+import me.rerere.rikkahub.data.ai.subagent.SubagentRun
+import me.rerere.rikkahub.data.ai.subagent.SubagentStatus
+import me.rerere.rikkahub.data.ai.subagent.SubagentTools
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.MessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
@@ -50,8 +63,12 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.memory.VectorMemoryIndex
+import me.rerere.rikkahub.font.buildFontLanguagePrompt
+import me.rerere.rikkahub.usage.UsageLedger
+import me.rerere.rikkahub.virtualscreen.VirtualDisplayManager
+import me.rerere.rikkahub.virtualscreen.VirtualDisplayPhase
 import java.io.File
-import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -85,9 +102,6 @@ private const val MAX_PROVIDER_RETRY_DELAY_MS = 30_000L
 
 private const val MAX_RETRY_AFTER_MS = 60_000L
 
-/** 429/5xx 属于可重试的服务端失败；408/409/425 也常见于网关与并发冲突。 */
-private val RETRYABLE_HTTP_CODES = setOf(408, 409, 425, 429, 500, 502, 503, 504, 529)
-
 private class StreamChunkHandlingException(cause: Throwable) : RuntimeException(cause)
 
 @Serializable
@@ -119,18 +133,17 @@ class GenerationLoop(
         workspaceCwd: String? = null,
         // 是否把已启用插件的提示词拼进系统提示词；记忆整理这类内部生成应传 false
         includePlugins: Boolean = true,
+        /** 子智能体深度：0 为主智能体；超过设置 maxDepth 时拒绝再派生。 */
+        subagentDepth: Int = 0,
+        /** 用量账本的 kind：chat / subagent 等；每次模型请求（含重试）都会记一笔。 */
+        usageKind: String = "chat",
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
 
         val harness = settings.harness
-        // 默认 agent 循环上限 32（OpenAI Agents SDK 默认 10，DSH 也是数步级）；
-        // 防止模型陷入工具循环时把 token 和电量烧光。自定义模式下允许 1..128。
-        val effectiveMaxSteps = if (harness.customEnabled) {
-            harness.maxSteps.coerceIn(1, 128)
-        } else {
-            maxSteps.coerceIn(1, 64)
-        }
+        // W3：不再有内建步数/工具调用数硬上限（DSH 式）。循环只在真实结束、用户停止、
+        // 等待审批或显式资源条件（上下文预算/并发阀门）时退出；maxSteps 参数仅为兼容保留。
         val toolOutputLimit = if (harness.customEnabled) {
             harness.toolOutputKb.coerceIn(4, 256) * 1024
         } else {
@@ -161,18 +174,51 @@ class GenerationLoop(
             ""
         }
 
-        for (stepIndex in 0 until effectiveMaxSteps) {
+        fun buildPromptExtras(): String = if (includePlugins) {
+            buildString {
+                appendLine()
+                appendLine(buildAgentPolicyPrompt())
+                append(buildFontLanguagePrompt(settings))
+                if (settings.harness.vectorMemoryEnabled && !memories.isNullOrEmpty()) {
+                    val query = messages.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
+                    if (query.isNotBlank()) append(VectorMemoryIndex.buildPromptBlock(query, memories))
+                }
+                val vd = VirtualDisplayManager.state.value
+                if (vd.phase == VirtualDisplayPhase.RUNNING) {
+                    appendLine()
+                    appendLine("## 后台虚拟屏正在运行（Air-Ko 虚拟屏）")
+                    appendLine("当前虚拟屏应用：${vd.appLabel ?: vd.packageName}；像素尺寸 ${vd.metrics?.width}×${vd.metrics?.height}。")
+                    appendLine("用户的手机主屏在别处，可能正在做别的事。要操作这个应用，请优先使用 virtual_screen_* 工具（open/screenshot/tap/swipe/long_press/type/key/wait/close）：它们只作用于后台虚拟屏，不会打断主屏。")
+                    appendLine("用 virtual_screen_screenshot 看画面；坐标是虚拟屏像素（screen_width/screen_height）。完成任务后调用 virtual_screen_close 释放虚拟屏；不能用 device_* 访问虚拟屏。")
+                }
+            }
+        } else {
+            ""
+        }
+
+        // 子智能体工具的执行体必须在当前 settings/model/assistant 上下文中重建，才能递归
+        // 继承同一工具集、workspace 与模型；工具定义本身仍来自 ChatToolFactory。
+        val runtimeTools = bindSubagentTools(
+            tools = tools,
+            settings = settings,
+            model = model,
+            assistant = assistant,
+            memories = memories,
+            conversationId = conversationId,
+            workspaceCwd = workspaceCwd,
+            depth = subagentDepth,
+        )
+
+        var stepIndex = 0
+        while (true) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
 
-            // Check if we have tool calls ready to continue after user interaction.
-            val pendingTools = messages.lastOrNull()?.getTools()?.filter {
-                it.canResumeExecution
-            } ?: emptyList()
+            // 最后一个 assistant 消息里若还有未执行工具（等审批 / 已审批待恢复），跳过模型生成，
+            // 直接进入工具批决策；否则请求模型产出本轮内容与工具调用。
+            val pendingBatchTools = messages.lastOrNull()?.getTools()?.filter { !it.isExecuted } ?: emptyList()
+            val generatedThisStep = pendingBatchTools.isEmpty()
 
-            val toolsToProcess: List<UIMessagePart.Tool>
-
-            // Skip generation if we have approved/denied tool calls to handle
-            if (pendingTools.isEmpty()) {
+            if (generatedThisStep) {
                 generateInternal(
                     assistant = assistant,
                     settings = settings,
@@ -201,14 +247,17 @@ class GenerationLoop(
                     model = model,
                     providerImpl = providerImpl,
                     provider = provider,
-                    tools = tools,
+                    tools = runtimeTools,
                     memories = memories ?: emptyList(),
                     pluginPrompt = pluginPrompt,
+                    extraSystemPrompt = buildPromptExtras(),
                     stream = assistant.streamOutput,
                     processingStatus = processingStatus,
                     conversationSystemPrompt = conversationSystemPrompt,
                     conversationId = conversationId,
                     workspaceCwd = workspaceCwd,
+                    stepIndex = stepIndex,
+                    usageKind = usageKind,
                 )
                 messages = messages.visualTransforms(
                     transformers = outputTransformers,
@@ -229,98 +278,83 @@ class GenerationLoop(
                         .toLocalDateTime(TimeZone.currentSystemDefault())
                 )
                 emit(GenerationChunk.Messages(messages))
+            } else {
+                Log.i(TAG, "generateText: resuming with ${pendingBatchTools.size} unexecuted tools")
+            }
 
-                val toolCalls = messages.last().getTools().filter { !it.isExecuted }
-                if (toolCalls.isEmpty()) {
-                    // no tool calls, break
-                    break
+            // 整批决策：本轮最后一个 assistant 消息中的未执行工具是一个最小执行单元。
+            // 有任意 Pending（含 Auto 且 needsApproval 新转的）→ 整批不执行，等用户；
+            // 无 Pending → 按 parts 原顺序执行全部未执行工具（含 Auto / Approved / Denied / Answered）。
+            val batchTools = messages.last().getTools().filter { !it.isExecuted }
+            // 子智能体没有用户可弹审批：把「需要审批」的调用直接标为 Denied，而不是让他 Pending
+            // 后整批卡住。这样它可以使用只读/无需审批的工具，并把需要用户批准的动作报告回来。
+            val approvalTools = if (subagentDepth > 0) {
+                val deniedTools = batchTools.map { tool ->
+                    val needs = runtimeTools.find { it.name == tool.toolName }?.needsApproval(tool.inputAsJson()) == true
+                    if (needs && tool.approvalState is ToolApprovalState.Auto) {
+                        tool.copy(
+                            approvalState = ToolApprovalState.Denied(
+                                "子智能体不能执行需要用户审批的操作（${tool.toolName}）；请把这件事报告给主智能体，由主智能体请求用户批准。"
+                            )
+                        )
+                    } else tool
                 }
-
-                // Check for tools that need approval
-                var hasPendingApproval = false
-                val updatedTools = toolCalls.map { tool ->
-                    val toolDef = tools.find { it.name == tool.toolName }
-                    when {
-                        // Tool needs approval and state is Auto -> set to Pending
-                        toolDef?.needsApproval(tool.inputAsJson()) == true &&
-                            tool.approvalState is ToolApprovalState.Auto -> {
-                            hasPendingApproval = true
-                            tool.copy(approvalState = ToolApprovalState.Pending)
-                        }
-                        // State is Pending -> keep waiting
-                        tool.approvalState is ToolApprovalState.Pending -> {
-                            hasPendingApproval = true
-                            tool
-                        }
-
-                        else -> tool
+                if (deniedTools != batchTools) {
+                    messages = messages.withToolBatchStates(deniedTools)
+                }
+                deniedTools
+            } else {
+                batchTools
+            }
+            val decision = decideToolBatch(approvalTools) { tool ->
+                runtimeTools.find { it.name == tool.toolName }?.needsApproval(tool.inputAsJson()) == true
+            }
+            val toolsToProcess: List<UIMessagePart.Tool> = when (decision) {
+                is ToolBatchDecision.WaitForApproval -> {
+                    // 把 Auto → Pending 的状态写回消息后等待用户；批内 Auto 工具也不提前执行
+                    if (decision.updatedTools != batchTools) {
+                        messages = messages.withToolBatchStates(decision.updatedTools)
+                        emit(
+                            GenerationChunk.Messages(
+                                if (generatedThisStep) {
+                                    messages
+                                } else {
+                                    messages.transforms(
+                                        transformers = outputTransformers,
+                                        context = context,
+                                        model = model,
+                                        assistant = assistant,
+                                        settings = settings,
+                                    )
+                                }
+                            )
+                        )
                     }
-                }
-
-                // If any tools were updated to Pending, update the message and break
-                if (updatedTools != toolCalls) {
-                    val lastMessage = messages.last()
-                    val updatedParts = lastMessage.parts.map { part ->
-                        if (part is UIMessagePart.Tool) {
-                            updatedTools.find { it.toolCallId == part.toolCallId } ?: part
-                        } else {
-                            part
-                        }
-                    }
-                    messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
-                    emit(GenerationChunk.Messages(messages))
-                }
-
-                // If there are pending approvals, break and wait for user
-                if (hasPendingApproval) {
                     Log.i(TAG, "generateText: waiting for tool approval")
                     break
                 }
 
-                toolsToProcess = updatedTools
-            } else {
-                // Resuming after user interaction - use the resumable tools directly.
-                Log.i(TAG, "generateText: resuming with ${pendingTools.size} resumable tools")
-                toolsToProcess = messages.last().getTools().filter { it.canResumeExecution }
-            }
+                is ToolBatchDecision.Execute -> decision.tools
 
-            // Handle tools (execute approved tools, handle denied tools)
-            val executedTools = arrayListOf<UIMessagePart.Tool>()
-            val executableTools = arrayListOf<UIMessagePart.Tool>()
-            toolsToProcess.forEach { tool ->
-                when (tool.approvalState) {
-                    is ToolApprovalState.Denied -> {
-                        val reason = (tool.approvalState as ToolApprovalState.Denied).reason
-                        executedTools += tool.copy(
-                            output = listOf(
-                                UIMessagePart.Text(
-                                    json.encodeToString(
-                                        buildJsonObject {
-                                            put(
-                                                "error",
-                                                JsonPrimitive("Tool execution denied by user. Reason: " + (reason.ifBlank { "No reason provided" }))
-                                            )
-                                        }
-                                    )
-                                )
-                            )
-                        )
-                    }
-
-                    is ToolApprovalState.Answered -> {
-                        val answer = (tool.approvalState as ToolApprovalState.Answered).answer
-                        executedTools += tool.copy(output = listOf(UIMessagePart.Text(answer)))
-                    }
-
-                    is ToolApprovalState.Pending -> Unit
-
-                    else -> executableTools += tool
+                ToolBatchDecision.ContinueGeneration -> {
+                    // 没有未执行工具：本轮生成结束（或恢复后已无待处理工具）
+                    break
                 }
             }
 
-            val hasShellAccess = tools.any { it.name == "workspace_shell" }
+            // 执行阶段：Denied 生成统一 error 结果、Answered 使用答案、Auto/Approved 真正执行。
+            val executionPlan = planToolBatchExecution(toolsToProcess, json)
+            if (executionPlan.pendingTools.isNotEmpty()) {
+                // 防御：决策层已保证不会放行 Pending；真出现说明状态有竞态，停下等用户而不是跳过
+                Log.w(TAG, "generateText: ${executionPlan.pendingTools.size} pending tools slipped into execution batch")
+                break
+            }
+            val executedTools = executionPlan.immediateResults.toMutableList()
+            val executableTools = executionPlan.executableTools
+
+            val hasShellAccess = runtimeTools.any { it.name == "workspace_shell" }
             suspend fun executeToolPart(part: UIMessagePart.Tool): UIMessagePart.Tool = try {
-                val toolDef = tools.find { def -> def.name == part.toolName }
+                val toolDef = runtimeTools.find { def -> def.name == part.toolName }
                     ?: error("Tool " + part.toolName + " not found")
                 val args = runCatching {
                     json.parseToJsonElement(part.input.ifBlank { "{}" })
@@ -351,7 +385,7 @@ class GenerationLoop(
                 // 只读工具（搜索/读文件/查会话等）互相独立：同一轮多个时并行执行，减少串行等待。
                 // 写文件/执行命令/设备操作仍严格按模型给出的顺序串行，避免副作用竞争。
                 val canRunParallel = executableTools.size > 1 && executableTools.all { part ->
-                    tools.find { def -> def.name == part.toolName }?.concurrencySafe == true
+                    runtimeTools.find { def -> def.name == part.toolName }?.concurrencySafe == true
                 }
                 if (canRunParallel) {
                     val results = coroutineScope {
@@ -370,14 +404,8 @@ class GenerationLoop(
                 break
             }
 
-            // Update last message with executed tools (NOT create TOOL message)
-            val lastMessage = messages.last()
-            val updatedParts = lastMessage.parts.map { part ->
-                if (part is UIMessagePart.Tool) {
-                    executedTools.find { it.toolCallId == part.toolCallId } ?: part
-                } else part
-            }
-            messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
+            // 把整批结果按原位置写回最后一条消息（不创建 TOOL 消息；已执行工具不会重跑）
+            messages = messages.withToolBatchResults(executedTools)
             emit(
                 GenerationChunk.Messages(
                     messages.transforms(
@@ -389,6 +417,7 @@ class GenerationLoop(
                     )
                 )
             )
+            stepIndex++
         }
 
     }.flowOn(Dispatchers.IO)
@@ -405,11 +434,14 @@ class GenerationLoop(
         tools: List<Tool>,
         memories: List<MemoryFile>,
         pluginPrompt: String,
+        extraSystemPrompt: String = "",
         stream: Boolean,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         conversationSystemPrompt: String? = null,
         conversationId: Uuid? = null,
         workspaceCwd: String? = null,
+        stepIndex: Int = 0,
+        usageKind: String = "chat",
     ) {
         val transformedMessages = buildList {
             val system = buildString {
@@ -437,6 +469,10 @@ class GenerationLoop(
                 if (pluginPrompt.isNotBlank()) {
                     append(pluginPrompt)
                 }
+                if (extraSystemPrompt.isNotBlank()) {
+                    appendLine()
+                    append(extraSystemPrompt)
+                }
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
@@ -460,7 +496,25 @@ class GenerationLoop(
         } else {
             autoBudget.coerceAtLeast(1024)
         }
-        val internalMessages = transformedMessages.limitContextByTokens(tokenBudget)
+        // system（人设/记忆/工具提示/插件/注入）与 checkpoint 永不参与裁剪：
+        // 先扣除 system 的估算 token，剩余预算只裁普通历史，避免一触发预算就把 system 整条丢掉。
+        val systemTokens = transformedMessages
+            .filter { it.role == MessageRole.SYSTEM }
+            .sumOf { it.estimateTokens() }
+        val internalMessages = transformedMessages.trimContextPreservingSystem(tokenBudget)
+        if (systemTokens > tokenBudget) {
+            Log.w(
+                TAG,
+                "generateInternal: system tokens ($systemTokens) exceed token budget ($tokenBudget); " +
+                    "keeping all system messages and minimal history",
+            )
+        }
+        if (transformedMessages.any { it.role == MessageRole.SYSTEM } &&
+            internalMessages.none { it.role == MessageRole.SYSTEM }
+        ) {
+            // 理论上不可达：trimContextPreservingSystem 保证 system 永不丢失。留作显式告警。
+            Log.e(TAG, "generateInternal: system messages lost during context trimming")
+        }
 
         var messages: List<UIMessage> = messages
         val retryLimit = if (settings.harness.customEnabled) {
@@ -528,6 +582,19 @@ class GenerationLoop(
                             }
                         }
                         messages = attemptMessages
+                        runCatching {
+                            UsageLedger.record(
+                                kind = usageKind,
+                                usage = attemptMessages.lastOrNull()?.usage,
+                                model = model,
+                                providerName = provider.name,
+                                conversationId = conversationId?.toString(),
+                                messageId = attemptMessages.lastOrNull()?.id?.toString(),
+                                step = stepIndex,
+                                attempt = retryCount,
+                                note = if (retryCount > 0) "retry" else null,
+                            )
+                        }.onFailure { Log.w(TAG, "usage ledger record failed", it) }
                         break
                     } catch (error: Throwable) {
                         if (error is StreamChunkHandlingException) {
@@ -556,6 +623,18 @@ class GenerationLoop(
                     )
                 }
                 messages = messages.handleTextGenerationResult(result = result, model = model)
+                runCatching {
+                    UsageLedger.record(
+                        kind = usageKind,
+                        usage = result.usage,
+                        model = model,
+                        providerName = provider.name,
+                        conversationId = conversationId?.toString(),
+                        messageId = result.message.id.toString(),
+                        step = stepIndex,
+                        attempt = 0,
+                    )
+                }.onFailure { Log.w(TAG, "usage ledger record failed", it) }
                 onUpdateMessages(messages)
             }
         } finally {
@@ -596,8 +675,9 @@ class GenerationLoop(
         // 用户主动停止生成时，底层连接也可能以 IOException("canceled") 收尾；
         // 先检查协程状态，确保取消不会被当作网络波动重新拉起。
         currentCoroutineContext().ensureActive()
-        val retryableHttp = error is HttpStatusException && error.code in RETRYABLE_HTTP_CODES
-        if (!enabled || (error !is IOException && !retryableHttp) || retryCount >= maxRetries || !allowRetry()) {
+        // 可重试：IOException，或异常自身/cause 链中的 HttpStatusException 属于可重试状态码集合
+        // （429/5xx 等）。流式 onFailure 已通过 resolveStreamingFailure 保留下状态码与 Retry-After。
+        if (!enabled || !error.isRetryableProviderFailure() || retryCount >= maxRetries || !allowRetry()) {
             throw error
         }
 
@@ -606,7 +686,7 @@ class GenerationLoop(
         val baseDelay = (INITIAL_PROVIDER_RETRY_DELAY_MS shl retryCount)
             .coerceAtMost(MAX_PROVIDER_RETRY_DELAY_MS)
         // 供应商要求等待（429/503 的 Retry-After）时不要抢跑；上限 60s，避免卡死
-        val retryAfter = (error as? HttpStatusException)?.retryAfterMillis
+        val retryAfter = error.retryAfterMillisFromChain()
             ?.coerceIn(0L, MAX_RETRY_AFTER_MS)
             ?: 0L
         val retryDelay = maxOf(baseDelay, retryAfter) + kotlin.random.Random.nextLong(0L, 250L)
@@ -688,6 +768,257 @@ class GenerationLoop(
                 }
             )
         ) + nonTextParts
+    }
+
+    /**
+     * Rebind the four subagent control tools with the current generation context.
+     *
+     * The child is a real recursive GenerationLoop call (same model/assistant/tools/workspace,
+     * fresh message list). It never sees the parent transcript unless the parent passes context
+     * in `task`. Depth is enforced here with `subagentDepth`; concurrent runs are capped via
+     * SubagentRegistry and settings.harness.subagentMaxActive. A child cannot obtain user
+     * approval (needsApproval tools become Denied results), so delegation cannot bypass the
+     * device/workspace approval model.
+     */
+    private suspend fun bindSubagentTools(
+        tools: List<Tool>,
+        settings: Settings,
+        model: Model,
+        assistant: Assistant,
+        memories: List<MemoryFile>?,
+        conversationId: Uuid?,
+        workspaceCwd: String?,
+        depth: Int,
+    ): List<Tool> {
+        if (tools.none { it.name in SubagentTools.NAMES }) return tools
+        val maxDepth = settings.harness.subagentMaxDepth.coerceIn(0, 8)
+        val maxActive = settings.harness.subagentMaxActive.coerceIn(0, 32)
+
+        suspend fun runChild(task: String, title: String): String =
+            runSubagentGeneration(
+                settings = settings,
+                model = model,
+                assistant = assistant,
+                memories = memories,
+                conversationId = conversationId,
+                workspaceCwd = workspaceCwd,
+                depth = depth,
+                tools = tools,
+                task = task,
+                title = title,
+            )
+
+        return tools.map { tool ->
+            when (tool.name) {
+                SubagentTools.SPAWN -> tool.copy(
+                    needsApproval = { false },
+                    execute = spawn@{ args ->
+                        val params = args.jsonObject
+                        val task = params["task"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (task.isEmpty()) {
+                            return@spawn listOf(UIMessagePart.Text("""{"ok":false,"error":"task is required"}"""))
+                        }
+                        if (depth >= maxDepth) {
+                            return@spawn listOf(
+                                UIMessagePart.Text(
+                                    """{"ok":false,"error":"subagent depth limit reached (current=$depth, max=$maxDepth); handle the task yourself or ask the user to raise Settings -> Agent Lab -> subagent max depth"}"""
+                                )
+                            )
+                        }
+                        val active = SubagentRegistry.snapshot().count { it.status == SubagentStatus.RUNNING }
+                        if (maxActive <= 0 || active >= maxActive) {
+                            return@spawn listOf(
+                                UIMessagePart.Text(
+                                    """{"ok":false,"error":"subagent concurrency limit reached (active=$active, max=$maxActive)"}"""
+                                )
+                            )
+                        }
+                        val title = params["title"]?.jsonPrimitive?.contentOrNull?.trim()?.take(60)?.ifBlank { null }
+                            ?: task.take(28).replace('\n', ' ')
+                        val background = params["background"]?.jsonPrimitive?.booleanOrNull ?: false
+                        val id = Uuid.random().toString()
+                        SubagentRegistry.register(id, task, title, background, depth + 1, conversationId?.toString())
+                        if (background) {
+                            SubagentRegistry.launchBackground(id) { runChild(task, title) }
+                            return@spawn listOf(
+                                UIMessagePart.Text(
+                                    json.encodeToString(
+                                        buildJsonObject {
+                                            put("ok", JsonPrimitive(true))
+                                            put("status", JsonPrimitive("running"))
+                                            put("id", JsonPrimitive(id))
+                                            put("title", JsonPrimitive(title))
+                                            put("hint", JsonPrimitive("Subagent is running in background. Continue other work, then call subagent_result with this id before ending the turn."))
+                                        }
+                                    )
+                                )
+                            )
+                        }
+                        try {
+                            val result = runChild(task, title)
+                            SubagentRegistry.complete(id, result)
+                            listOf(
+                                UIMessagePart.Text(
+                                    json.encodeToString(
+                                        buildJsonObject {
+                                            put("ok", JsonPrimitive(true))
+                                            put("status", JsonPrimitive("done"))
+                                            put("id", JsonPrimitive(id))
+                                            put("title", JsonPrimitive(title))
+                                            put("result", JsonPrimitive(result))
+                                        }
+                                    )
+                                )
+                            )
+                        } catch (e: CancellationException) {
+                            SubagentRegistry.markCancelled(id)
+                            throw e
+                        } catch (e: Throwable) {
+                            SubagentRegistry.fail(id, e)
+                            listOf(
+                                UIMessagePart.Text(
+                                    json.encodeToString(
+                                        buildJsonObject {
+                                            put("ok", JsonPrimitive(false))
+                                            put("id", JsonPrimitive(id))
+                                            put("error", JsonPrimitive(e.message ?: e.javaClass.simpleName))
+                                        }
+                                    )
+                                )
+                            )
+                        }
+                    },
+                )
+
+                SubagentTools.RESULT -> tool.copy(
+                    execute = result@{ args ->
+                        val params = args.jsonObject
+                        val id = params["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (id.isEmpty()) return@result listOf(UIMessagePart.Text("""{"ok":false,"error":"id is required"}"""))
+                        val run = SubagentRegistry.get(id)
+                            ?: return@result listOf(UIMessagePart.Text("""{"ok":false,"error":"unknown subagent id: $id"}"""))
+                        val wait = params["wait"]?.jsonPrimitive?.booleanOrNull ?: true
+                        if (!wait) {
+                            return@result listOf(UIMessagePart.Text(subagentStatusJson(run)))
+                        }
+                        val timeout = params["timeout_ms"]?.jsonPrimitive?.intOrNull?.coerceIn(1_000, 3_600_000)?.toLong()
+                        try {
+                            val result = if (timeout != null) withTimeoutOrNull(timeout) { SubagentRegistry.await(id) } else SubagentRegistry.await(id)
+                            if (result == null) {
+                                val latest = SubagentRegistry.get(id)
+                                return@result listOf(UIMessagePart.Text(subagentStatusJson(latest ?: run, extraError = "wait timed out after ${timeout}ms")))
+                            }
+                            listOf(
+                                UIMessagePart.Text(
+                                    json.encodeToString(
+                                        buildJsonObject {
+                                            put("ok", JsonPrimitive(true))
+                                            put("id", JsonPrimitive(id))
+                                            put("status", JsonPrimitive("done"))
+                                            put("result", JsonPrimitive(result))
+                                        }
+                                    )
+                                )
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            val latest = SubagentRegistry.get(id)
+                            listOf(UIMessagePart.Text(subagentStatusJson(latest ?: run, extraError = e.message)))
+                        }
+                    },
+                )
+
+                SubagentTools.CANCEL -> tool.copy(
+                    execute = cancel@{ args ->
+                        val id = args.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (id.isEmpty()) return@cancel listOf(UIMessagePart.Text("""{"ok":false,"error":"id is required"}"""))
+                        val cancelled = SubagentRegistry.cancel(id)
+                        val run = SubagentRegistry.get(id)
+                        listOf(
+                            UIMessagePart.Text(
+                                json.encodeToString(
+                                    buildJsonObject {
+                                        put("ok", JsonPrimitive(cancelled))
+                                        put("id", JsonPrimitive(id))
+                                        put("status", JsonPrimitive(run?.status?.name?.lowercase() ?: "unknown"))
+                                    }
+                                )
+                            )
+                        )
+                    },
+                )
+
+                SubagentTools.LIST -> tool.copy(
+                    execute = {
+                        val runs = SubagentRegistry.snapshot()
+                        val text = if (runs.isEmpty()) "(no subagents in this process)" else runs.joinToString("\n") {
+                            "${it.id} [${it.status.name.lowercase()}] background=${it.background} depth=${it.depth} \"${it.title}\""
+                        }
+                        listOf(UIMessagePart.Text(text))
+                    },
+                )
+
+                else -> tool
+            }
+        }
+    }
+
+    private fun subagentStatusJson(run: SubagentRun, extraError: String? = null): String =
+        json.encodeToString(
+            buildJsonObject {
+                put("ok", JsonPrimitive(run.status == SubagentStatus.DONE))
+                put("id", JsonPrimitive(run.id))
+                put("status", JsonPrimitive(run.status.name.lowercase()))
+                put("background", JsonPrimitive(run.background))
+                put("title", JsonPrimitive(run.title))
+                run.result?.let { put("result", JsonPrimitive(it)) }
+                (run.error ?: extraError)?.let { put("error", JsonPrimitive(it)) }
+            }
+        )
+
+    private suspend fun runSubagentGeneration(
+        settings: Settings,
+        model: Model,
+        assistant: Assistant,
+        memories: List<MemoryFile>?,
+        conversationId: Uuid?,
+        workspaceCwd: String?,
+        depth: Int,
+        tools: List<Tool>,
+        task: String,
+        title: String,
+    ): String {
+        val prompt = buildString {
+            appendLine("你是主智能体派出的子智能体（深度 ${depth + 1}）。任务标题：$title")
+            appendLine("你拥有与主智能体相同的模型、工作区与工具，但：")
+            appendLine("- 任何需要用户审批的工具调用都会被拒绝；不要尝试绕过，也不要谎称执行成功。")
+            appendLine("- 你不能向用户提问，也不能派发超过深度/并发限制的子智能体。")
+            appendLine("- 请独立完成下面的任务，直接返回可交付的结果；信息不足时说明假设或需要主智能体补充什么。")
+            appendLine("当你完成时，用简洁、可验证的文字给出结果（主智能体会读取你的最后一条回答）。")
+            appendLine()
+            append(task)
+        }
+        var last: UIMessage? = null
+        val childTools = tools.filterNot { it.name == "ask_user" }
+        generateText(
+            settings = settings,
+            model = model,
+            messages = listOf(UIMessage.user(prompt = prompt)),
+            assistant = assistant,
+            memories = memories,
+            tools = childTools,
+            processingStatus = MutableStateFlow(null),
+            conversationSystemPrompt = null,
+            conversationId = conversationId,
+            workspaceCwd = workspaceCwd,
+            includePlugins = true,
+            subagentDepth = depth + 1,
+            usageKind = "subagent",
+        ).collect { chunk ->
+            if (chunk is GenerationChunk.Messages) last = chunk.messages.lastOrNull()
+        }
+        return last?.toText()?.trim()?.take(24_000)?.ifBlank { "（子智能体没有返回文本）" } ?: "（子智能体没有返回文本）"
     }
 
 }

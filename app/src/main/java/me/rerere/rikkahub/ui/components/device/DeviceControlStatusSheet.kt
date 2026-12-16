@@ -169,9 +169,11 @@ fun DeviceControlStatusSheet(
             }
 
             CardGroup {
+                // 存储字段 deviceAgentAutoApprove 仍表示"自动放行"（不迁移旧值）；
+                // 这里展示的是相反语义的开关「执行前询问」：开 = 每次动作都先确认 = !autoApprove。
                 switchItem(
-                    checked = autoApprove,
-                    onCheckedChange = onAutoApproveChange,
+                    checked = !autoApprove,
+                    onCheckedChange = { askBeforeActing -> onAutoApproveChange(!askBeforeActing) },
                     headlineContent = { Text(stringResource(R.string.device_control_status_auto_approve)) },
                     supportingContent = { Text(stringResource(R.string.device_control_status_auto_approve_desc)) },
                 )

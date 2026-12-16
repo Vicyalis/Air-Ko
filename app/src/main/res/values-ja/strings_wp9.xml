@@ -3,12 +3,10 @@
     <!-- WP9 おすすめストア -->
     <string name="wp9_title_skill">おすすめのスキル</string>
     <string name="wp9_title_prompt">おすすめのプロンプト</string>
-    <string name="wp9_title_quick_message">おすすめのクイックメッセージ</string>
     <string name="wp9_title_mcp">おすすめの MCP サーバー</string>
     <string name="wp9_fab_recommend">おすすめストア</string>
     <string name="wp9_type_skill">スキル</string>
     <string name="wp9_type_prompt">プロンプト</string>
-    <string name="wp9_type_quick_message">クイックメッセージ</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

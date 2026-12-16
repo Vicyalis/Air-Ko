@@ -18,8 +18,6 @@ import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PriceOverride
 import me.rerere.rikkahub.data.model.PromptInjection
-import me.rerere.rikkahub.data.model.QuickMessage
-import me.rerere.rikkahub.data.model.SshHost
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
@@ -65,8 +63,6 @@ data class Settings(
     val searchCommonOptions: SearchCommonOptions = SearchCommonOptions(),
     val searchServiceSelected: Int = 0,
     val mcpServers: List<McpServerConfig> = emptyList(),
-    // SSH 远程主机：密码/私钥不在 Settings 里，见 SshSecretStore
-    val sshHosts: List<SshHost> = emptyList(),
     val webDavConfig: WebDavConfig = WebDavConfig(),
     val s3Config: S3Config = S3Config(),
     // RemoteFileStore 上传临时素材用的桶，和备份的 s3Config 互不影响；items 字段在这里不使用
@@ -79,7 +75,6 @@ data class Settings(
     val selectedASRProviderId: Uuid? = null,
     val modeInjections: List<PromptInjection.ModeInjection> = DEFAULT_MODE_INJECTIONS,
     val lorebooks: List<Lorebook> = emptyList(),
-    val quickMessages: List<QuickMessage> = emptyList(),
     val webServerEnabled: Boolean = false,
     val webServerPort: Int = 8080,
     val webServerJwtEnabled: Boolean = false,
@@ -110,6 +105,18 @@ data class Settings(
 
     /** 已启用的 Air-Ko 插件 id；插件文件在 filesDir/plugins/<id>.json */
     val enabledPluginIds: Set<String> = emptySet(),
+
+    /** 主动提问/提醒：默认关闭，用户明确开启并授予通知读取等权限后才工作 */
+    val proactive: ProactiveSetting = ProactiveSetting(),
+
+    /** Agent 后台与熄屏行为（第 21/22 条） */
+    val agentPower: AgentPowerSetting = AgentPowerSetting(),
+
+    /** 自选字体库：上传 TTF 并附带描述，AI 可选择使用（第 15 条） */
+    val fontLibrary: List<CustomFontEntry> = emptyList(),
+
+    /** 自创语言/文字的描述，让 AI 尽可能理解其含义（第 15 条） */
+    val languageNotes: List<CustomLanguageNote> = emptyList(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
@@ -129,6 +136,69 @@ data class HarnessSetting(
     val networkRetries: Int = 3,
     // 0 = 按模型 contextLength 自动推导（留 20% 余量）；>0 时作为上下文 token 预算硬上限
     val contextTokenBudget: Int = 0,
+    // 子智能体：0 表示禁止再派生子智能体（当前层算一层）；默认 1 层，与 DSH 一致但可调高
+    val subagentMaxDepth: Int = 1,
+    // 同时存活的子智能体上限（含后台），默认 8；0 表示禁止
+    val subagentMaxActive: Int = 8,
+    // 向量记忆检索（实验，第 14 条）：在注入完整记忆之外，按当前用户消息检索最相关的片段
+    val vectorMemoryEnabled: Boolean = false,
+)
+
+@Serializable
+data class ProactiveSetting(
+    val enabled: Boolean = false,
+    /** 两次主动检查之间的最短间隔，分钟 */
+    val intervalMinutes: Int = 15,
+    /** 读取通知栏内容（需用户授予通知使用权） */
+    val readNotifications: Boolean = true,
+    /** 读取当前屏幕文字摘要（需无障碍设备控制已连接；只读，不主动操作） */
+    val readScreen: Boolean = true,
+    /** 两次主动消息之间的冷却，分钟；避免打扰 */
+    val cooldownMinutes: Int = 30,
+    /** 每小时最多主动消息数（0=不限） */
+    val maxPerHour: Int = 3,
+    /** 深夜静默：开始/结束小时（24 小时制，start == end 表示关闭静默） */
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 7,
+    /** 允许 AI 在后台查询用户长期关注的话题（写入下发给模型的“兴趣”）；直播/新闻等 */
+    val interests: String = "",
+    /** 主动消息也追加到最近对话（用户可直接在对话里回复） */
+    val appendToConversation: Boolean = true,
+)
+
+@Serializable
+data class AgentPowerSetting(
+    /** 空闲（没有 Agent 任务）时是否允许系统自动熄屏；false 表示停在聊天页时保持亮屏 */
+    val allowAutoScreenOffWhenIdle: Boolean = true,
+    /** Agent 任务运行中是否保持屏幕常亮（true 时用 keepScreenOn；熄屏后仍可继续） */
+    val keepScreenOnWhileRunning: Boolean = false,
+    /** 熄屏/切后台后是否允许 Agent 继续运行（前台服务 + 可选 partial wake lock） */
+    val allowBackgroundRunAfterScreenOff: Boolean = true,
+    /** 额外持有 CPU partial wake lock，尽量保证熄屏后长任务不被深度休眠打断（会增加耗电） */
+    val holdWakeLockWhileRunning: Boolean = true,
+)
+
+@Serializable
+data class CustomFontEntry(
+    val id: String,
+    /** Display name; also usable by the model via the font tool. */
+    val name: String,
+    /** Relative path under filesDir/fonts. */
+    val relativePath: String,
+    /** What the font looks like, glyph coverage, and any invented-script mapping. */
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class CustomLanguageNote(
+    val id: String,
+    val name: String,
+    /** Plain-language description or mapping of the invented language/script. */
+    val description: String,
+    /** Optional example text to help the model understand. */
+    val sample: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 @Serializable
@@ -141,7 +211,7 @@ data class NetworkSetting(
 )
 
 /**
- * 网页端口映射：把设备上 127.0.0.1 的某个服务（code-server、Jupyter、noVNC……）
+ * 网页端口映射：把设备上 127.0.0.1 的某个服务（如 code-server）
  * 通过内置 WebServer 的 `/p/{port}/` 暴露出去。
  *
  * 只有列在这里的端口才允许被代理，避免 WebServer 变成任意本地端口扫描器。
@@ -230,7 +300,8 @@ data class DisplaySetting(
     val autoPlayTTSAfterGeneration: Boolean = false,
     val pasteLongTextAsFile: Boolean = false,
     val pasteLongTextThreshold: Int = 1000,
-    val sendOnEnter: Boolean = false,
+    // W1 7：新安装默认 Enter 发送（Shift+Enter 换行）；已显式存为 false 的老用户保留 false
+    val sendOnEnter: Boolean = true,
     val enableAutoScroll: Boolean = true,
     /** 大屏进入聊天页时是否自动展开悬浮侧栏；默认关闭，避免返回主页时自己弹出。 */
     val drawerOpenByDefault: Boolean = false,

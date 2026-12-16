@@ -25,7 +25,7 @@ class RecommendBuiltinIndexTest {
 
         val success = result as RecommendIndexParseResult.Success
         assertEquals(0, success.skipped.size)
-        assertTrue(success.entries.size >= 9)
+        assertTrue(success.entries.size >= 7)
         assertEquals(success.entries.size, success.entries.map { it.identity }.distinct().size)
     }
 
@@ -39,7 +39,7 @@ class RecommendBuiltinIndexTest {
 
         val inline = entries.filter { it.installKind == InstallKind.INLINE }
         // 内嵌条目是「离线也能一键装」的主力，数量归零说明 asset 被写坏了
-        assertTrue(inline.size >= 4)
+        assertTrue(inline.size >= 2)
         for (entry in inline) {
             assertTrue("${entry.id} 缺少 sha256", entry.hasChecksum)
             assertTrue(
@@ -50,7 +50,7 @@ class RecommendBuiltinIndexTest {
     }
 
     @Test
-    fun `bundled index covers the four offline categories`() {
+    fun `bundled index covers the three offline categories`() {
         val entries = (parseRecommendIndex(
             builtinIndexFile().readText(Charsets.UTF_8),
             originId = "builtin",
@@ -59,11 +59,11 @@ class RecommendBuiltinIndexTest {
 
         // PLUGIN 不放在离线 index 里：DSH 插件来自远端目录，且安装前必须显示兼容性。
         assertEquals(
-            setOf(RecommendType.SKILL, RecommendType.PROMPT, RecommendType.QUICK_MESSAGE, RecommendType.MCP),
+            setOf(RecommendType.SKILL, RecommendType.PROMPT, RecommendType.MCP),
             entries.map { it.type }.toSet(),
         )
         // 每个类目至少两条，列表页才不至于空荡
-        listOf(RecommendType.SKILL, RecommendType.PROMPT, RecommendType.QUICK_MESSAGE, RecommendType.MCP).forEach { type ->
+        listOf(RecommendType.SKILL, RecommendType.PROMPT, RecommendType.MCP).forEach { type ->
             assertTrue("$type 条目不足", entries.count { it.type == type } >= 2)
         }
     }

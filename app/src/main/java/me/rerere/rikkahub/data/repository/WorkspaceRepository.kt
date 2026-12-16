@@ -101,8 +101,6 @@ class WorkspaceRepository(
     suspend fun create(
         name: String,
         desktop: WorkspaceDesktop = WorkspaceDesktop.NONE,
-        desktopCustomCommand: String = "",
-        desktopCustomPort: Int = 0,
     ): WorkspaceEntity {
         val id = Uuid.random().toString()
         val now = System.currentTimeMillis()
@@ -118,8 +116,6 @@ class WorkspaceRepository(
             updatedAt = now,
             lastAccessAt = null,
             desktop = desktop.id,
-            desktopCustomCommand = desktopCustomCommand.trim(),
-            desktopCustomPort = normalizedDesktopPort(desktopCustomPort),
         )
         manager.ensureWorkspace(workspace.root)
         dao.upsert(workspace)
@@ -135,8 +131,6 @@ class WorkspaceRepository(
         name: String,
         root: String,
         desktop: WorkspaceDesktop = WorkspaceDesktop.NONE,
-        desktopCustomCommand: String = "",
-        desktopCustomPort: Int = 0,
         shellCompatibilityMode: Boolean = false,
     ): WorkspaceEntity {
         require(id.matches(RESTORED_ROOT_REGEX) && id != "." && id != "..") {
@@ -161,8 +155,6 @@ class WorkspaceRepository(
             updatedAt = now,
             shellCompatibilityMode = shellCompatibilityMode,
             desktop = desktop.id,
-            desktopCustomCommand = desktopCustomCommand.trim(),
-            desktopCustomPort = normalizedDesktopPort(desktopCustomPort),
         )
         manager.ensureWorkspace(workspace.root)
         dao.upsert(workspace)
@@ -367,20 +359,14 @@ class WorkspaceRepository(
         dao.setShellCompatibilityMode(id, enabled, System.currentTimeMillis())
     }
 
-    /**
-     * 更新工作区的桌面方案。端口只在自定义方案下有意义, 非法端口统一落成 0 (未设置)。
-     */
+    /** 更新工作区的桌面方案。 */
     suspend fun updateDesktop(
         id: String,
         desktop: WorkspaceDesktop,
-        customCommand: String = "",
-        customPort: Int = 0,
     ): Boolean {
         val rows = dao.setDesktop(
             id = id,
             desktop = desktop.id,
-            customCommand = customCommand.trim(),
-            customPort = normalizedDesktopPort(customPort),
             updatedAt = System.currentTimeMillis(),
         )
         return rows > 0
@@ -400,11 +386,9 @@ class WorkspaceRepository(
         val base = WorkspaceDesktopCatalog.plan(
             desktop = desktop,
             packageManager = packageManager,
-            customCommand = workspace.desktopCustomCommand,
-            customPort = workspace.desktopCustomPort,
+            codeServerPort = WorkspaceDesktopCatalog.codeServerPortForWorkspace(id),
         ) ?: return@withContext null
-        // 多工作区并发时给 VNC 桌面分配专属端口/display/运行时目录（纯函数，见 catalog）
-        WorkspaceDesktopCatalog.planForWorkspace(base, workspace.root)
+        base
     }
 
     /**
@@ -434,9 +418,6 @@ class WorkspaceRepository(
         val workspace = dao.getById(id) ?: return@withContext null
         manager.readRootfsTextTail(workspace.root, path, maxBytes)
     }
-
-    private fun normalizedDesktopPort(port: Int): Int =
-        port.takeIf { WorkspaceDesktopCatalog.isValidPort(it) } ?: 0
 
     suspend fun setToolApproval(id: String, toolName: String, needsApproval: Boolean): Boolean {
         val workspace = dao.getById(id) ?: return false

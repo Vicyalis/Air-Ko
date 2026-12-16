@@ -218,8 +218,6 @@ class TerminalRestoreManager(
                 name = info.name,
                 root = info.root,
                 desktop = WorkspaceDesktop.fromId(info.desktop),
-                desktopCustomCommand = info.desktopCustomCommand,
-                desktopCustomPort = info.desktopCustomPort,
                 shellCompatibilityMode = info.shellCompatibilityMode,
             )
             progress = progress.copy(
@@ -296,7 +294,7 @@ class TerminalRestoreManager(
         }
         try {
             val failure = desktopManager.installNow(workspaceId)
-            // 自定义桌面没填命令时没有可执行的安装脚本, 视为「没有桌面要装」, 不阻塞文件恢复。
+            // 没有桌面要装时 installNow 返回 NOT_CONFIGURED, 不阻塞文件恢复。
             if (failure != null && failure.kind != WorkspaceDesktopFailure.Kind.NOT_CONFIGURED) {
                 throw IllegalStateException(failure.toMessage())
             }
@@ -328,6 +326,7 @@ class TerminalRestoreManager(
     private fun resolveRootfsUrl(distroId: String?, abi: String): String {
         val distro = distroId?.let { RootfsDistroCatalog.find(it) }
         val preferred = distro?.let { RootfsDistroCatalog.preferredUrl(it, abi) }
+        // 旧备份里已移除的发行版 id 找不到, 回退到默认的 Ubuntu; 旧用户文件不受影响
         val fallback = RootfsDistroCatalog.defaultUrl(abi)
         return (preferred ?: fallback).ifBlank {
             error("No Linux rootfs image is available for this device")

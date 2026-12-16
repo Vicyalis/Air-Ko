@@ -303,10 +303,10 @@ class WorkspaceDetailVM(
     }
 
     /** 更新桌面方案; 保存后重新加载实体, 详情页的桌面卡片据此重新探测 */
-    fun updateDesktop(desktop: WorkspaceDesktop, customCommand: String, customPort: Int) {
+    fun updateDesktop(desktop: WorkspaceDesktop) {
         viewModelScope.launch {
             try {
-                repository.updateDesktop(id, desktop, customCommand, customPort)
+                repository.updateDesktop(id, desktop)
                 loadWorkspace()
             } catch (error: CancellationException) {
                 throw error

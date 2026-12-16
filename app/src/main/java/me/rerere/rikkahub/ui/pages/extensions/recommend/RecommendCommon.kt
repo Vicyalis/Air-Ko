@@ -35,7 +35,6 @@ import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Puzzle
-import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.sanitizeMcpServerName
 import me.rerere.rikkahub.data.recommend.DshPluginKind
@@ -58,7 +57,6 @@ fun recommendTypeTitle(type: RecommendType): String = stringResource(
     when (type) {
         RecommendType.SKILL -> R.string.wp9_title_skill
         RecommendType.PROMPT -> R.string.wp9_title_prompt
-        RecommendType.QUICK_MESSAGE -> R.string.wp9_title_quick_message
         RecommendType.MCP -> R.string.wp9_title_mcp
         RecommendType.PLUGIN -> R.string.wp9_title_plugin
     }
@@ -69,7 +67,6 @@ fun recommendTypeShortName(type: RecommendType): String = stringResource(
     when (type) {
         RecommendType.SKILL -> R.string.wp9_type_skill
         RecommendType.PROMPT -> R.string.wp9_type_prompt
-        RecommendType.QUICK_MESSAGE -> R.string.wp9_type_quick_message
         RecommendType.MCP -> R.string.wp9_type_mcp
         RecommendType.PLUGIN -> R.string.wp9_type_plugin
     }
@@ -78,7 +75,6 @@ fun recommendTypeShortName(type: RecommendType): String = stringResource(
 fun recommendTypeIcon(type: RecommendType): ImageVector = when (type) {
     RecommendType.SKILL -> HugeIcons.Puzzle
     RecommendType.PROMPT -> HugeIcons.MagicWand01
-    RecommendType.QUICK_MESSAGE -> HugeIcons.Zap
     RecommendType.MCP -> HugeIcons.McpServer
     RecommendType.PLUGIN -> HugeIcons.Puzzle
 }

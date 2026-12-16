@@ -14,11 +14,6 @@
   <string name="wp5_desktop_card_desc">全部依需求下載安裝到 rootfs 內，App 不內建任何桌面程式。</string>
   <string name="wp5_desktop_card_incomplete">這個桌面方案還沒設定完整，請點選方案重新填寫。</string>
   <string name="wp5_desktop_card_title">工作區桌面</string>
-  <string name="wp5_desktop_custom_command_label">啟動指令</string>
-  <string name="wp5_desktop_custom_command_placeholder">例如 python3 -m http.server 8000</string>
-  <string name="wp5_desktop_custom_command_required">自訂方案必須填寫啟動指令。</string>
-  <string name="wp5_desktop_custom_port_error">請輸入 1–65535 之間的連接埠。</string>
-  <string name="wp5_desktop_custom_port_label">連接埠</string>
   <string name="wp5_desktop_download_progress">下載中 %1$d%%（%2$s / %3$s）</string>
   <string name="wp5_desktop_download_progress_unknown">下載中… 已取得 %1$s</string>
   <string name="wp5_desktop_estimate">約需下載 %1$s · 預計 %2$d 分鐘</string>
@@ -58,15 +53,9 @@
   <string name="wp5_desktop_row_scheme">桌面方案</string>
   <string name="wp5_desktop_row_status">桌面狀態</string>
   <string name="wp5_desktop_scheme_code_server">code-server</string>
-  <string name="wp5_desktop_scheme_custom">自訂</string>
-  <string name="wp5_desktop_scheme_jupyter">JupyterLab</string>
   <string name="wp5_desktop_scheme_none">關閉</string>
-  <string name="wp5_desktop_scheme_novnc">桌面（noVNC）</string>
   <string name="wp5_desktop_scheme_summary_code_server">瀏覽器裡的 VS Code，直接編輯 /workspace。</string>
-  <string name="wp5_desktop_scheme_summary_custom">把你自己的指令當作常駐桌面服務執行。</string>
-  <string name="wp5_desktop_scheme_summary_jupyter">面向 /workspace 的 JupyterLab 筆記本。</string>
   <string name="wp5_desktop_scheme_summary_none">不啟用桌面，工作區只提供終端機。</string>
-  <string name="wp5_desktop_scheme_summary_novnc">透過 noVNC 在瀏覽器裡使用輕量 Linux 桌面（Fluxbox）。</string>
   <string name="wp5_desktop_status_installed">已安裝</string>
   <string name="wp5_desktop_status_not_configured">未設定</string>
   <string name="wp5_desktop_status_not_installed">未安裝</string>

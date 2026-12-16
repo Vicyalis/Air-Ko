@@ -73,7 +73,7 @@ import org.koin.core.parameter.parametersOf
  *
  * 页面负责三件事：
  * 1. 安装前的安全门槛——来源与 sha256 摆出来，首次安装必须弹窗确认；
- * 2. 安装/写入动作——skill 落沙箱目录、prompt/quick_message 进设置、远程 MCP 写进 MCP 设置；
+ * 2. 安装/写入动作——skill 落沙箱目录、prompt 进设置、远程 MCP 写进 MCP 设置；
  * 3. 部署讲解——需要本机跑起来的条目（npx/uvx/docker）给出运行时检测、依赖安装、启动命令，
  *    并可直接在内置的工作区终端里执行，输出原样展示。
  */

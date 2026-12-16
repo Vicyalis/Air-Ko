@@ -6,6 +6,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.subagent.SubagentTools
 import me.rerere.rikkahub.data.ai.mcp.isValidMcpServerName
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
@@ -14,7 +15,6 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.data.ssh.SshManager
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.workspace.WorkspaceShellStatus
 
@@ -35,7 +35,6 @@ class ChatToolFactory(
     private val mcpManager: McpManager,
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
-    private val sshManager: SshManager,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -55,7 +54,6 @@ class ChatToolFactory(
             localTools.getTools(
                 options = assistant.localTools,
                 autoApprove = assistant.localToolsAutoApprove,
-                deviceAutoApprove = workspace?.allowAllTools == true,
                 conversationId = conversationId,
             )
         )
@@ -69,13 +67,6 @@ class ChatToolFactory(
                 autoApprove = assistant.localToolsAutoApprove,
             )
         )
-        // 远程 SSH 主机：配了才暴露工具，避免空工具占 prompt
-        addAll(
-            createSshTools(
-                hosts = settings.sshHosts,
-                sshManager = sshManager,
-            )
-        )
         if (assistant.enabledSkills.isNotEmpty()) {
             addAll(
                 createSkillTools(
@@ -84,6 +75,10 @@ class ChatToolFactory(
                 )
             )
         }
+
+        // 子智能体由 GenerationLoop 按本次 model/assistant/tools 重新绑定执行体；
+        // 这里只负责把四个工具定义放进本轮工具集。默认深度 1 / 并发 8（可调）。
+        addAll(SubagentTools.getTools())
 
         val mcpTools = mcpManager.getAllAvailableTools(assistant)
         val invalidNames = mcpTools

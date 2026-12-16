@@ -3,12 +3,10 @@
     <!-- WP9 магазин рекомендаций -->
     <string name="wp9_title_skill">Рекомендуемые навыки</string>
     <string name="wp9_title_prompt">Рекомендуемые промпты</string>
-    <string name="wp9_title_quick_message">Рекомендуемые быстрые сообщения</string>
     <string name="wp9_title_mcp">Рекомендуемые MCP-серверы</string>
     <string name="wp9_fab_recommend">Магазин рекомендаций</string>
     <string name="wp9_type_skill">Навык</string>
     <string name="wp9_type_prompt">Промпт</string>
-    <string name="wp9_type_quick_message">Быстрое сообщение</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

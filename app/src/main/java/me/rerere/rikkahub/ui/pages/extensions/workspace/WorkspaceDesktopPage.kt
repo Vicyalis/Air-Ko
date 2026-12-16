@@ -32,13 +32,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +71,6 @@ import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ComputerDesk01
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.Fullscreen
-import me.rerere.hugeicons.stroke.Keyboard
 import me.rerere.hugeicons.stroke.Minimize01
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Refresh01
@@ -83,7 +80,6 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
-import org.json.JSONObject
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.getActivity
 import me.rerere.ui.toast.ToastType
@@ -92,7 +88,7 @@ import me.rerere.workspace.WorkspaceDesktop
 import org.koin.compose.koinInject
 
 /**
- * 工作区桌面页: 把 rootfs 里跑着的 code-server / noVNC / JupyterLab / 自定义服务直接内嵌到 App 里。
+ * 工作区桌面页: 把 rootfs 里跑着的 code-server 直接内嵌到 App 里。
  *
  * WebView 只允许停在回环地址: 页面背后是一个能读写 /workspace 的本机服务, 一旦跟随链接跳到公网,
  * 等于把一个可执行的浏览器交给外部站点, 所以外链一律转交系统浏览器。
@@ -165,21 +161,6 @@ fun WorkspaceDesktopPage(id: String, conversationId: String = "") {
     }
 
     val webUrl = state.plan?.url?.takeIf { state.loaded && state.running }
-    val isVncDesktop = webUrl?.contains("vnc_lite.html") == true
-    var keyboardVisible by remember(id) { mutableStateOf(false) }
-    var keyboardText by remember(id) { mutableStateOf("") }
-    fun sendKeyboardInput(withEnter: Boolean) {
-        val view = webView ?: return
-        // noVNC 的 Keyboard 监听挂在 canvas 上，且不校验 isTrusted；把文字在 canvas 上
-        // 合成 keydown/keyup 才能真正送到远端（document 上派发不会冒泡到 canvas）。
-        val payload = JSONObject.quote(keyboardText)
-        view.evaluateJavascript(
-            "window.__airkoSendText && window.__airkoSendText(" + payload + ", " + withEnter + ")",
-            null,
-        )
-        keyboardText = ""
-        keyboardVisible = false
-    }
 
     Scaffold(
         topBar = {
@@ -358,51 +339,6 @@ fun WorkspaceDesktopPage(id: String, conversationId: String = "") {
                 )
             }
 
-            // noVNC 桌面没有可聚焦的输入框，软键盘打不出字：给一个键盘按钮 + 文本框桥接
-            if (isVncDesktop) {
-                FilledTonalIconButton(
-                    onClick = { keyboardVisible = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                ) {
-                    Icon(
-                        HugeIcons.Keyboard,
-                        contentDescription = stringResource(R.string.desktop_keyboard_input),
-                    )
-                }
-            }
-
-            if (keyboardVisible) {
-                AlertDialog(
-                    onDismissRequest = { keyboardVisible = false },
-                    title = { Text(stringResource(R.string.desktop_keyboard_title)) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = keyboardText,
-                                onValueChange = { keyboardText = it },
-                                singleLine = true,
-                                label = { Text(stringResource(R.string.desktop_keyboard_hint)) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(onClick = { sendKeyboardInput(withEnter = false) }) {
-                                    Text(stringResource(R.string.desktop_keyboard_send))
-                                }
-                                FilledTonalButton(onClick = { sendKeyboardInput(withEnter = true) }) {
-                                    Text(stringResource(R.string.desktop_keyboard_send_enter))
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { keyboardVisible = false }) {
-                            Text(stringResource(R.string.desktop_keyboard_cancel))
-                        }
-                    },
-                )
-            }
         }
     }
 
@@ -537,80 +473,10 @@ private fun DesktopPlaceholder(
     }
 }
 
-private const val JUPYTER_FIT_SCRIPT =
-    "(function(){var H=window.innerHeight;" +
-        "var h=document.documentElement,b=document.body;" +
-        "if(h){h.style.height=H+'px';h.style.minHeight=H+'px';}" +
-        "if(b){b.style.height=H+'px';b.style.minHeight=H+'px';}" +
-        "var s=document.getElementById('airko-jupyter-fit');" +
-        "if(!s){s=document.createElement('style');s.id='airko-jupyter-fit';document.head.appendChild(s);}" +
-        "s.textContent='html,body{height:'+H+'px!important;min-height:'+H+'px!important} " +
-        ".jp-LabShell{height:'+H+'px!important;width:100%!important}';" +
-        "window.dispatchEvent(new Event('resize'));" +
-        "try{if(!window.__airkoJpDismiss){" +
-        "var __airkoJpTries=0;" +
-        "window.__airkoJpDismiss=setInterval(function(){" +
-        "__airkoJpTries++;" +
-        "var toasts=document.querySelectorAll('.Toastify__toast');" +
-        "for(var i=0;i<toasts.length;i++){var t=toasts[i];var txt=(t.textContent||'');" +
-        "if(txt.indexOf('Jupyter news')>=0||txt.indexOf('notified about')>=0){" +
-        "var btns=t.querySelectorAll('button');var clicked=false;" +
-        "for(var j=0;j<btns.length;j++){var label=(btns[j].textContent||'').trim();" +
-        "if(label==='No'||label==='否'||label==='不用'){btns[j].click();clicked=true;break;}}" +
-        "if(!clicked){var c=t.querySelector('.Toastify__close-button');if(c)c.click();}" +
-        "clearInterval(window.__airkoJpDismiss);window.__airkoJpDismiss=null;return;}}" +
-        "if(__airkoJpTries>75){clearInterval(window.__airkoJpDismiss);window.__airkoJpDismiss=null;}" +
-        "},800);}}catch(e){}" +
-        "})()"
-
-/**
- * noVNC 页面的软键盘桥：WebView 里没有可聚焦的输入元素，Android 软键盘打不出字。
- * 把文字在 noVNC 的 canvas 上合成 keydown/keyup（其 Keyboard 处理器挂在 canvas，
- * 且不检查 isTrusted），这样键盘输入能真正送到远端桌面。
- */
-private const val VNC_KEYBOARD_SCRIPT =
-    "(function(){" +
-        "if(window.__airkoSendText)return;" +
-        "function cv(){return document.querySelector('#screen canvas')||document.querySelector('canvas');}" +
-        "function dispatchKey(c, code, keyCode, key, shift){" +
-        "var o={key:key,code:code,keyCode:keyCode,which:keyCode,shiftKey:!!shift,bubbles:true,cancelable:true};" +
-        "c.dispatchEvent(new KeyboardEvent('keydown',o));c.dispatchEvent(new KeyboardEvent('keyup',o));}" +
-        "function codeFor(ch){" +
-        "if(ch>='a'&&ch<='z')return ['Key'+ch.toUpperCase(),65+(ch.charCodeAt(0)-97),ch,false];" +
-        "if(ch>='A'&&ch<='Z')return ['Key'+ch,65+(ch.charCodeAt(0)-65),ch,true];" +
-        "if(ch>='0'&&ch<='9')return ['Digit'+ch,48+(ch.charCodeAt(0)-48),ch,false];" +
-        "if(ch===' ')return ['Space',32,' ',false];" +
-        "var m={'.':['Period',190],',':['Comma',188],'/':['Slash',191],'-':['Minus',189],'=':['Equal',187],';':['Semicolon',186],'[':['BracketLeft',219],']':['BracketRight',221],'\\\\':['Backslash',220]};" +
-        "if(m[ch])return [m[ch][0],m[ch][1],ch,false];return null;}" +
-        "window.__airkoSendText=function(text,enter){" +
-        "var c=cv();if(!c)return false;c.focus();" +
-        "for(var i=0;i<text.length;i++){var ch=text[i];" +
-        "if(ch==='\\n'||ch==='\\r'){dispatchKey(c,'Enter',13,'Enter',false);continue;}" +
-        "var k=codeFor(ch);if(k)dispatchKey(c,k[0],k[1],k[2],k[3]);}" +
-        "if(enter)dispatchKey(c,'Enter',13,'Enter',false);return true;};" +
-        "})()"
-
-private const val VNC_FIT_SCRIPT = "(function(){" +
-    "var H=window.innerHeight,W=window.innerWidth;" +
-    "var h=document.documentElement,b=document.body;" +
-    "if(h){h.style.height=H+'px';h.style.width=W+'px';}" +
-    "if(b){b.style.height=H+'px';b.style.width=W+'px';b.style.minHeight=H+'px';}" +
-    "var s=document.getElementById('screen');" +
-    "if(s){var tb=document.getElementById('top_bar');" +
-    "var top=tb?tb.getBoundingClientRect().height:0;" +
-    "var sh=H-top;s.style.height=sh+'px';s.style.width=W+'px';s.style.flex='0 0 auto';" +
-    "for(var i=0;i<s.children.length;i++){var c=s.children[i];c.style.height=sh+'px';c.style.width=W+'px';}" +
-    "var cv=document.querySelector('canvas');" +
-    "if(cv){var cw=cv.width||1280,ch=cv.height||800,sc=W/cw;" +
-    "cv.style.width=W+'px';cv.style.height=(ch*sc)+'px';cv.style.maxWidth='100%';}}" +
-    "window.dispatchEvent(new Event('resize'));" +
-    "})()"
-
-
 /**
  * 只认回环地址的内嵌浏览器。
  *
- * - JS / DOM storage 打开: code-server 和 JupyterLab 都依赖它们;
+ * - JS / DOM storage 打开: code-server 依赖它们;
  * - 不允许读本地文件: 页面来自本机服务, 没有理由让它能碰 App 沙箱;
  * - 外链转交系统浏览器, 内嵌视图不跟着离开 127.0.0.1。
  */
@@ -628,7 +494,7 @@ private fun DesktopWebView(
     val currentOnLoadFailed by rememberUpdatedState(onLoadFailed)
     val currentOnExternalUrl by rememberUpdatedState(onExternalUrl)
 
-    // 网页里的 <input type=file>（VS Code 上传文件、Jupyter 上传 notebook）默认没有处理器，
+    // 网页里的 <input type=file>（VS Code 上传文件）默认没有处理器，
     // 点上传按钮毫无反应；这里桥到系统文件选择器，选完把 Uri 交给 WebView。
     var fileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val fileChooserLauncher = rememberLauncherForActivityResult(
@@ -682,22 +548,6 @@ private fun DesktopWebView(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 currentOnLoadingChange(false)
-                // noVNC 的 vnc_lite.html 没有 viewport meta，WebView 里 html/body 高度会被算成 0，
-                // #screen 高度 0 + overflow hidden 会把 canvas 整个裁掉（页面只剩底色）。
-                // 用 innerHeight 显式给 html/body/#screen 及其子容器设置像素高度，再触发 resize。
-                if (url?.contains("vnc_lite.html") == true) {
-                    view?.evaluateJavascript(VNC_KEYBOARD_SCRIPT, null)
-                    view?.evaluateJavascript(VNC_FIT_SCRIPT, null)
-                    view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 1200)
-                    view?.postDelayed({ view.evaluateJavascript(VNC_FIT_SCRIPT, null) }, 3500)
-                } else if (url?.contains(":8888") == true) {
-                    // JupyterLab 的布局宿主 .jp-LabShell 是 absolute + Lumino 写死的 height；
-                    // WebView 里 html/body 高度为 0 时 shell 只有 ~217px，页面下半屏是灰的。
-                    // 按 innerHeight 撑满 html/body 并强制 shell 高度，再触发 resize。
-                    view?.evaluateJavascript(JUPYTER_FIT_SCRIPT, null)
-                    view?.postDelayed({ view.evaluateJavascript(JUPYTER_FIT_SCRIPT, null) }, 1200)
-                    view?.postDelayed({ view.evaluateJavascript(JUPYTER_FIT_SCRIPT, null) }, 3500)
-                }
             }
 
             override fun onReceivedError(
@@ -724,17 +574,15 @@ private fun DesktopWebView(
                 settings.loadWithOverviewMode = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
-                // 不同工作区/桌面都跑在 127.0.0.1:6080 同一 origin 上，但各自的 noVNC 版本可能不同
-                // （Alpine 1.5 与 Ubuntu 1.4 的 core/*.js 不兼容）。WebView 的 HTTP 缓存会把上一个
-                // 工作区的模块缓存后混用，导致 noVNC 停在 Loading 或 import 报错，这里禁用缓存。
+                // 同一 origin 上的静态资源在升级 code-server 后可能不兼容, WebView 的 HTTP 缓存会
+                // 把旧模块缓存下来; 禁用缓存保证加载的是当前版本。
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 clearCache(true)
-                // VS Code / JupyterLab 按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，
-                // 字体和工具栏巨大且横向溢出。对这两个桌面型 Web UI 用初始缩放换更完整的布局。
-                when {
-                    url.contains(":8081") -> setInitialScale(75)
-                    url.contains(":8888") -> setInitialScale(50)
-                }
+                // VS Code 按桌面视口设计；手机 dpr 高，默认 CSS 视口只有 ~400px，
+                // 字体和工具栏巨大且横向溢出。用初始缩放换更完整的布局。
+                // code-server 现在按工作区使用独立端口（18081..18180），不再只认 8081；
+                // 旧的 8081 也兼容（历史配置/默认值）。
+                if (url.contains(":180") || url.contains(":8081")) setInitialScale(75)
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 webViewClient = client

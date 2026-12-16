@@ -10,6 +10,7 @@
     android:maxSdkVersion="29" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -140,6 +141,14 @@
       android:name="com.yalantis.ucrop.UCropActivity"
       android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
 
+    <!-- W4 实时语音/视频通话（实验）：独立全屏 Activity；不导出，仅应用内 start() 启动 -->
+    <activity
+      android:name=".ui.pages.call.RealtimeCallActivity"
+      android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize"
+      android:exported="false"
+      android:launchMode="singleTop"
+      android:theme="@style/Theme.Rikkahub" />
+
     <service
       android:name=".service.ChatGenerationForegroundService"
       android:exported="false"
@@ -168,6 +177,42 @@
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
         android:value="keep resident Linux terminal sessions alive" />
     </service>
+
+    <!-- Agent 控制面：常驻通知 + 系统级悬浮胶囊 + 鼠标指针 + 运行时唤醒锁 -->
+    <service
+      android:name=".agentcontrol.AgentControlService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="agent control notification, overlay capsule, mouse pointer and run wake lock" />
+    </service>
+
+    <!-- 主动助手：读取通知栏内容（需用户在系统设置中授予通知使用权） -->
+    <service
+      android:name=".proactive.ProactiveNotificationListener"
+      android:exported="true"
+      android:label="Air-Ko 主动提醒"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+    <service
+      android:name=".proactive.ProactiveService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="opt-in proactive assistant loop that checks notifications and screen context" />
+    </service>
+    <receiver
+      android:name=".proactive.ProactiveBootReceiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
 
     <!--
       设备控制（无障碍）：能力层移植自 Reticle（Apache-2.0）。

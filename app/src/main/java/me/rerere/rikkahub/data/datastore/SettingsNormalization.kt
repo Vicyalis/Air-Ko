@@ -83,7 +83,6 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validMcpServerIds = settings.mcpServers.map { it.id }.toSet()
     val validModeInjectionIds = settings.modeInjections.map { it.id }.toSet()
     val validLorebookIds = settings.lorebooks.map { it.id }.toSet()
-    val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
     return settings.copy(
@@ -115,10 +114,6 @@ internal fun Settings.withoutInvalidReferences(): Settings {
                 // 过滤掉不存在的 Lorebook ID
                 lorebookIds = assistant.lorebookIds.filter { id ->
                     id in validLorebookIds
-                }.toSet(),
-                // 过滤掉不存在的快捷消息 ID
-                quickMessageIds = assistant.quickMessageIds.filter { id ->
-                    id in validQuickMessageIds
                 }.toSet()
             )
         },
@@ -130,7 +125,6 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         favoriteModels = settings.favoriteModels.filter { it in validModelIds },
         modeInjections = settings.modeInjections.distinctBy { it.id },
         lorebooks = settings.lorebooks.distinctBy { it.id },
-        quickMessages = settings.quickMessages.distinctBy { it.id },
     )
 }
 

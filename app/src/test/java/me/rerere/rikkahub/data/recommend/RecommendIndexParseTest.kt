@@ -42,7 +42,7 @@ class RecommendIndexParseTest {
             {"version":1,"items":[{"id":"a","type":"prompt","install_kind":"inline","content":"x"}]}
         """.trimIndent()
         val entries = """
-            {"entries":[{"id":"b","type":"quick_message","install_kind":"inline","content":"y"}]}
+            {"entries":[{"id":"b","type":"prompt","install_kind":"inline","content":"y"}]}
         """.trimIndent()
 
         val itemsResult = parseRecommendIndex(wrapped, "src", "src") as RecommendIndexParseResult.Success

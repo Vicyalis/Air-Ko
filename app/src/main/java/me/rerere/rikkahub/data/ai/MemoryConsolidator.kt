@@ -174,6 +174,7 @@ class MemoryConsolidator(
             conversationId = Uuid.random(),
             // 记忆整理是内部生成，不叠加用户启用的聊天插件提示词
             includePlugins = false,
+            usageKind = "memory",
         ).collect { chunk ->
             when (chunk) {
                 is GenerationChunk.Messages -> messages = chunk.messages

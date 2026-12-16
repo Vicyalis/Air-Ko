@@ -211,8 +211,8 @@ class ChatVM(
     }
 
     // 聊天页对助手的修改：新会话直接改助手，会话开始后只改当前会话
-    fun updateAssistant(assistant: Assistant) {
-        viewModelScope.launch {
+    fun updateAssistant(assistant: Assistant): Job {
+        return viewModelScope.launch {
             chatService.updateChatAssistant(_conversationId) { assistant }
         }
     }
@@ -327,8 +327,8 @@ class ChatVM(
         }
     }
 
-    fun saveConversationAsync() {
-        viewModelScope.launch {
+    fun saveConversationAsync(): Job {
+        return viewModelScope.launch {
             chatService.saveConversation(_conversationId, conversation.value)
         }
     }

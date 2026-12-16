@@ -12,10 +12,8 @@ import java.net.URLEncoder
 object PortProxy {
     const val PREFIX = "/p"
 
-    /** 内置桌面方案用的端口，界面上给用户默认建议 */
+    /** 内置 code-server 桌面使用的端口，界面上给用户默认建议 */
     const val SUGGESTED_CODE_SERVER_PORT = 8081
-    const val SUGGESTED_NOVNC_PORT = 6080
-    const val SUGGESTED_JUPYTER_PORT = 8888
 
     fun isValidPort(port: Int): Boolean = port in 1024..65535
 

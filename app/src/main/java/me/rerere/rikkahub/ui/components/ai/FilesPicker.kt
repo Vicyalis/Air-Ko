@@ -234,25 +234,6 @@ internal fun FilesPicker(
                         )
                     }
 
-                    // 快捷消息
-                    SegmentedListItem(
-                        onClick = {
-                            onDismiss()
-                            navController.navigate(Screen.QuickMessages)
-                        },
-                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                        leadingContent = {
-                            Icon(HugeIcons.MessageAdd01, contentDescription = null)
-                        },
-                        trailingContent = {
-                            if (assistant.quickMessageIds.isNotEmpty()) {
-                                CountBadge(count = assistant.quickMessageIds.size)
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.assistant_page_quick_messages))
-                    }
-
                     // 提示词注入 / 世界书
                     SegmentedListItem(
                         onClick = {
@@ -447,10 +428,6 @@ private fun ExtensionPickerPage(
             settings = settings,
             onUpdate = onUpdateAssistant,
             modifier = Modifier.weight(1f),
-            onNavigateToQuickMessages = {
-                onDismissAll()
-                navController.navigate(Screen.QuickMessages)
-            },
             onNavigateToPrompts = {
                 onDismissAll()
                 navController.navigate(Screen.Prompts)

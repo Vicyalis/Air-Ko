@@ -357,8 +357,8 @@ class WorkspaceManager(
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: continue
             if (!cmdline.contains(PROOT_EXEC_NAME)) continue
             // 桌面会话是"发射后不管"的常驻 proot（启动时没有 --kill-on-exit），
-            // App 重启后它们仍在为 WebView 提供 X/VNC 服务，不能当成孤儿清掉；
-            // 否则 GNOME/Xvnc/gnome-shell 会被连带杀掉，桌面表现为"重启 App 后自动停止"。
+            // App 重启后它们仍在为 WebView 提供桌面服务，不能当成孤儿清掉；
+            // 否则桌面进程会被连带杀掉，表现为“重启 App 后自动停止”。
             if (!cmdline.contains("--kill-on-exit")) continue
             val ownerUid = runCatching {
                 File(dir, "status").readLines()
@@ -428,11 +428,11 @@ class WorkspaceManager(
         fun isUsableRootfs(linuxDir: File): Boolean =
             linuxDir.isDirectory && linuxDir.hasRootfsEntry("bin/sh")
 
-        /** Rootfs 内使用的 shell: 优先 bash, 没有时 (如 Alpine minirootfs) 回退到 /bin/sh */
+        /** Rootfs 内使用的 shell: 优先 bash, 没有时回退到 /bin/sh */
         fun rootfsShell(linuxDir: File): String =
             if (linuxDir.hasRootfsEntry("bin/bash")) "/bin/bash" else "/bin/sh"
 
-        // Alpine 等发行版的 /bin/sh 是指向 /bin/busybox 的绝对路径软链, 在宿主机上解析不到目标,
+        // 部分发行版的 /bin/sh 是指向 /bin/busybox 的绝对路径软链, 在宿主机上解析不到目标,
         // 只有 proot 内才能正确解析, 所以软链本身存在即视为存在
         private fun File.hasRootfsEntry(path: String): Boolean {
             val entry = File(this, path)

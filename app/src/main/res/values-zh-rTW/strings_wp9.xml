@@ -3,12 +3,10 @@
     <!-- WP9 推薦商店 -->
     <string name="wp9_title_skill">推薦技能</string>
     <string name="wp9_title_prompt">推薦提示詞</string>
-    <string name="wp9_title_quick_message">推薦快捷訊息</string>
     <string name="wp9_title_mcp">推薦 MCP 伺服器</string>
     <string name="wp9_fab_recommend">推薦商店</string>
     <string name="wp9_type_skill">技能</string>
     <string name="wp9_type_prompt">提示詞</string>
-    <string name="wp9_type_quick_message">快捷訊息</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

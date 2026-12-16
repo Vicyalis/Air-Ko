@@ -248,8 +248,6 @@ dependencies {
 
     // Shizuku：把命令交给 shell(ADB)/root 身份执行（device_shell 等工具）
     implementation(libs.shizuku.api)
-    // SSH 远程主机 / 远程工作区
-    implementation(libs.jsch)
     implementation(libs.shizuku.provider)
     implementation(libs.androidx.camera.core)
 

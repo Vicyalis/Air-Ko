@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.ModelPricing
 import me.rerere.rikkahub.device.ShizukuSupport
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.security.LegacySshCleanup
 import me.rerere.rikkahub.ui.hooks.applySavedAppLanguage
 import me.rerere.rikkahub.ui.hooks.withAppLanguage
 import java.io.File
@@ -32,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
@@ -49,9 +51,14 @@ import me.rerere.rikkahub.device.DeviceControlWatchdogService
 import me.rerere.rikkahub.device.isDeviceControlAuthorized
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.service.MediaCreationService
+import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.WebServerService
 import me.rerere.rikkahub.service.WorkspaceTerminalService
 import me.rerere.rikkahub.utils.CrashHandler
+import me.rerere.rikkahub.agentcontrol.AgentControlHub
+import me.rerere.rikkahub.proactive.ProactiveService
+import me.rerere.rikkahub.usage.UsageLedger
+import me.rerere.rikkahub.virtualscreen.VirtualDisplayManager
 import me.rerere.rikkahub.utils.DatabaseUtil
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
@@ -105,6 +112,10 @@ class AirKoApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
+        // W0: 彻底删除 SSH 远程主机后, 清掉旧版本留在设备上的本地凭据 (prefs + Keystore alias)
+        cleanupLegacySshSecrets()
+        initRuntimeServices()
+
         this.createNotificationChannel()
 
         // set cursor window size to 32MB
@@ -148,6 +159,40 @@ class AirKoApp : Application() {
         watchModelPrices()
 
         // Composer.setDiagnosticStackTraceMode(ComposeStackTraceMode.Auto)
+    }
+
+    private fun cleanupLegacySshSecrets() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching { LegacySshCleanup.cleanup(this@AirKoApp) }
+                .onFailure { Log.w(TAG, "cleanupLegacySshSecrets failed", it) }
+        }
+    }
+
+    /**
+     * W2/W3/W4 runtime wiring: usage ledger, virtual-screen manager, the overlay's force-stop
+     * handler, and restart of the opt-in proactive loop when the process/application restarts.
+     */
+    private fun initRuntimeServices() {
+        UsageLedger.init(this)
+        VirtualDisplayManager.init(this)
+        AgentControlHub.stopAllHandler = {
+            get<AppScope>().launch(Dispatchers.IO) {
+                runCatching {
+                    val chatService = get<ChatService>()
+                    val activeIds = chatService.getConversationJobs().first().keys
+                    activeIds.forEach { id ->
+                        runCatching { chatService.stopGeneration(id) }
+                            .onFailure { Log.w(TAG, "force stop generation $id failed", it) }
+                    }
+                }.onFailure { Log.w(TAG, "force stop all generations failed", it) }
+            }
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val settings = get<SettingsStore>().awaitLoaded()
+                if (settings.proactive.enabled) ProactiveService.start(this@AirKoApp)
+            }.onFailure { Log.w(TAG, "restart proactive service failed", it) }
+        }
     }
 
     private fun resumeMediaCreations() {

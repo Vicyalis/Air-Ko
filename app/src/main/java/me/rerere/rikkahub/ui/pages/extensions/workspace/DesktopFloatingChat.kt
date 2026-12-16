@@ -215,8 +215,6 @@ private fun FloatingChatContent(
         settings.mcpServers,
         settings.modeInjections,
         settings.lorebooks,
-        settings.quickMessages,
-        assistant.quickMessageIds,
         assistant.enabledSkills,
         assistant.mcpServers,
         conversation.modeInjectionIds,

@@ -13,8 +13,6 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PriceOverride
 import me.rerere.rikkahub.data.model.PromptInjection
-import me.rerere.rikkahub.data.model.QuickMessage
-import me.rerere.rikkahub.data.model.SshHost
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
@@ -148,16 +146,6 @@ private val SAMPLE = Settings(
     searchCommonOptions = SearchCommonOptions(resultSize = 3),
     searchServiceSelected = 1,
     mcpServers = listOf(McpServerConfig.SseTransportServer(id = id(8), url = "https://example.com/sse")),
-    sshHosts = listOf(
-        SshHost(
-            id = "ssh-1",
-            name = "box",
-            host = "example.com",
-            user = "me",
-            hostKeyType = "ssh-ed25519",
-            hostKeyFingerprint = "SHA256:abc",
-        ),
-    ),
     webDavConfig = WebDavConfig(url = "https://dav.example.com"),
     s3Config = S3Config(bucket = "backup"),
     uploadS3Config = S3Config(bucket = "upload"),
@@ -169,7 +157,6 @@ private val SAMPLE = Settings(
     selectedASRProviderId = id(11),
     modeInjections = listOf(PromptInjection.ModeInjection(id = id(14), name = "mode")),
     lorebooks = listOf(Lorebook(id = id(12), name = "lorebook")),
-    quickMessages = listOf(QuickMessage(id = id(13), title = "hi")),
     webServerEnabled = true,
     webServerPort = 9090,
     webServerJwtEnabled = true,
@@ -188,6 +175,10 @@ private val SAMPLE = Settings(
     startupWorkspaceId = "workspace",
     harness = HarnessSetting(customEnabled = true, maxSteps = 64),
     enabledPluginIds = setOf("demo-plugin"),
+    proactive = ProactiveSetting(enabled = true, intervalMinutes = 30, cooldownMinutes = 60, maxPerHour = 2, quietStartHour = 1, quietEndHour = 6, interests = "AI", appendToConversation = false),
+    agentPower = AgentPowerSetting(allowAutoScreenOffWhenIdle = false, keepScreenOnWhileRunning = true, allowBackgroundRunAfterScreenOff = false, holdWakeLockWhileRunning = false),
+    fontLibrary = listOf(CustomFontEntry(id = "font-1", name = "MyFont", relativePath = "fonts/my.ttf", description = "display font")),
+    languageNotes = listOf(CustomLanguageNote(id = "lang-1", name = "MyScript", description = "invented script", sample = "sample")),
 )
 
 private val STORED_KEYS = setOf(
@@ -222,7 +213,6 @@ private val STORED_KEYS = setOf(
     "search_common",
     "search_selected",
     "mcp_servers",
-    "ssh_hosts",
     "webdav_config",
     "s3_config",
     "upload_s3_config",
@@ -240,7 +230,6 @@ private val STORED_KEYS = setOf(
     "web_server_port_mappings",
     "mode_injections",
     "lorebooks",
-    "quick_messages",
     "backup_reminder_config",
     "terminal_prewarm_sessions",
     "terminal_prewarm_idle_minutes",
@@ -251,4 +240,8 @@ private val STORED_KEYS = setOf(
     "startup_target",
     "startup_workspace_id",
     "harness",
+    "proactive",
+    "agent_power",
+    "font_library",
+    "language_notes",
 )

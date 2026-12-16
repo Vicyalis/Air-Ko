@@ -3,12 +3,10 @@
     <!-- WP9 추천 스토어 -->
     <string name="wp9_title_skill">추천 스킬</string>
     <string name="wp9_title_prompt">추천 프롬프트</string>
-    <string name="wp9_title_quick_message">추천 빠른 메시지</string>
     <string name="wp9_title_mcp">추천 MCP 서버</string>
     <string name="wp9_fab_recommend">추천 스토어</string>
     <string name="wp9_type_skill">스킬</string>
     <string name="wp9_type_prompt">프롬프트</string>
-    <string name="wp9_type_quick_message">빠른 메시지</string>
     <string name="wp9_type_mcp">MCP</string>
     <string name="wp9_runtime_npx">npx / Node.js</string>
     <string name="wp9_runtime_uvx">uvx / Python</string>

@@ -184,10 +184,10 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.harness_page_title)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.QuickMessages) },
-                        leadingContent = { CardGroupIcon(HugeIcons.MessageAdd01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.extensions_page_quick_messages_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_page_quick_messages)) },
+                        onClick = { navController.navigate(Screen.AgentLab) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("虚拟屏、灵动岛、主动助手、熄屏后台、子智能体、用量账本、字体语言与 DSH 兼容") },
+                        headlineContent = { Text("Agent 实验室") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Prompts) },
@@ -215,12 +215,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_mcp)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.SshHosts) },
-                        leadingContent = { CardGroupIcon(HugeIcons.ComputerTerminal01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.ssh_hosts_page_desc)) },
-                        headlineContent = { Text(stringResource(R.string.ssh_hosts_page_title)) },
-                    )
-                    item(
                         onClick = { navController.navigate(Screen.Plugins) },
                         leadingContent = { CardGroupIcon(HugeIcons.Puzzle, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.plugins_intro_desc)) },
@@ -236,8 +230,11 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             }
 
             item("modelServices") {
-                val containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                // 第 12 条：浅色模式下“模型与服务”曾使用 tertiaryContainer；部分主题（如 Black）
+                // 的浅色 tertiaryContainer 本身就是深色，使整组图标看起来像深色模式。统一改用
+                // 与其它组一致的 secondaryContainer/onSecondaryContainer，随主题明暗正确变化。
+                val containerColor = MaterialTheme.colorScheme.secondaryContainer
+                val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 CardGroup(
                     title = { Text(stringResource(R.string.setting_page_model_and_services)) },
                 ) {

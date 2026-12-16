@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.BasicAlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -77,6 +79,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -88,6 +94,7 @@ import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
@@ -98,13 +105,10 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Fullscreen
-import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.service.MessageQueueState
 import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
@@ -482,9 +486,6 @@ private fun TextInputRow(
 ) {
     val settings = LocalSettings.current
     val filesManager: FilesManager = koinInject()
-    val quickMessages = remember(settings.quickMessages, assistant.quickMessageIds) {
-        settings.getQuickMessagesOfAssistant(assistant)
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -516,6 +517,10 @@ private fun TextInputRow(
         var isFullScreen by remember { mutableStateOf(false) }
         var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
         var completionSelection by remember { mutableStateOf(0) }
+        val enterScope = rememberCoroutineScope()
+        // 候选"选中 → await onSelected 副作用 → 发送"链路进行中：忽略重复 Enter，避免一次按键发两条
+        var enterSending by remember { mutableStateOf(false) }
+        var lastEnterSendAt by remember { mutableStateOf(0L) }
         LaunchedEffect(completionList) {
             completionSelection = 0
         }
@@ -605,14 +610,90 @@ private fun TextInputRow(
             }
         }
 
+        // —— Enter / 候选的统一执行入口（7/8）：硬件键盘与 IME 动作都先过 decideChatInputEnter ——
+
+        /** 应用候选文本 → await onSelected 副作用 → 若为"选中并发送"则发送（鼠标点选不发送）。 */
+        fun applyCompletionItem(list: ChatCompletionList, index: Int, sendAfterSelect: Boolean) {
+            val item = list.items.getOrNull(index) ?: return
+            state.applyCompletion(list.replacementRange, item)
+            completionList = null
+            // 同步置位：同一次 Enter 的另一个事件（硬件 key / IME action）立刻到达时也能看到进行中状态
+            if (sendAfterSelect) enterSending = true
+            enterScope.launch {
+                try {
+                    try {
+                        item.onSelected?.invoke()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // 副作用失败不阻塞发送；记录后继续（至少不让一次按键静默丢失）
+                        Log.w(TAG, "completion onSelected failed", e)
+                    }
+                    if (sendAfterSelect) {
+                        // 副作用已落地：走与发送按钮相同的 sendMessage 入口
+                        lastEnterSendAt = SystemClock.uptimeMillis()
+                        onSendMessage()
+                    }
+                } finally {
+                    if (sendAfterSelect) enterSending = false
+                }
+            }
+        }
+
+        fun currentEnterAction(
+            shiftPressed: Boolean,
+            list: ChatCompletionList?,
+        ): ChatInputEnterAction = decideChatInputEnter(
+            text = state.textContent.text.toString(),
+            selection = state.textContent.selection,
+            compositionActive = state.textContent.composition != null,
+            completionSize = list?.items?.size ?: 0,
+            selectedIndex = completionSelection,
+            sendOnEnter = settings.displaySetting.sendOnEnter,
+            isEmpty = state.isEmpty(),
+            isSending = enterSending,
+            shiftPressed = shiftPressed,
+        )
+
+        /** 唯一发送入口：硬件 key event 与 IME action 对同一次 Enter 可能各触发一次，短窗口内只发一次。 */
+        fun sendOnce() {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastEnterSendAt < ENTER_DEDUP_WINDOW_MS) return
+            lastEnterSendAt = now
+            onSendMessage()
+        }
+
+        /** 执行统一的 Enter 动作；返回 true 表示事件已消费（不再交给 TextField/IME）。 */
+        fun performEnterAction(action: ChatInputEnterAction, list: ChatCompletionList?): Boolean = when (action) {
+            is ChatInputEnterAction.SelectOnly -> {
+                list?.let { applyCompletionItem(it, action.index, sendAfterSelect = false) }
+                true
+            }
+
+            is ChatInputEnterAction.SelectAndSend -> {
+                list?.let { applyCompletionItem(it, action.index, sendAfterSelect = true) }
+                true
+            }
+
+            ChatInputEnterAction.Send -> {
+                sendOnce()
+                true
+            }
+
+            // Newline：交还 TextField/IME 默认处理（插入换行）；None：交还 IME（组合文本）
+            ChatInputEnterAction.Newline,
+            ChatInputEnterAction.None,
+                -> false
+        }
+
         completionList?.takeIf { it.items.isNotEmpty() }?.let { list ->
             CompletionPopup(
                 completionList = list,
                 selectedIndex = completionSelection.coerceIn(0, list.items.lastIndex),
                 onItemClick = { item ->
-                    state.applyCompletion(list.replacementRange, item)
-                    item.onSelected?.invoke()
-                    completionList = null
+                    // 鼠标点选：沿用同一选择动作，但不自动发送
+                    val index = list.items.indexOf(item)
+                    if (index >= 0) applyCompletionItem(list, index, sendAfterSelect = false)
                 },
             )
         }
@@ -628,46 +709,57 @@ private fun TextInputRow(
                     isFocused = it.isFocused
                 }
                 .onPreviewKeyEvent { event ->
-                    val list = completionList
-                    if (list == null || list.items.isEmpty() || event.type != KeyEventType.KeyDown) {
-                        false
-                    } else {
-                        when (event.key) {
-                            Key.DirectionUp -> {
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val list = completionList?.takeIf { it.items.isNotEmpty() }
+                    val composing = state.textContent.composition != null
+                    when (event.key) {
+                        Key.DirectionUp -> {
+                            if (list == null || composing) false
+                            else {
                                 completionSelection =
                                     (completionSelection - 1 + list.items.size) % list.items.size
                                 true
                             }
+                        }
 
-                            Key.DirectionDown -> {
+                        Key.DirectionDown -> {
+                            if (list == null || composing) false
+                            else {
                                 completionSelection = (completionSelection + 1) % list.items.size
                                 true
                             }
+                        }
 
-                            Key.Escape -> {
+                        Key.Escape -> {
+                            if (list == null) false
+                            else {
                                 completionList = null
                                 true
                             }
+                        }
 
-                            Key.Enter, Key.NumPadEnter -> {
-                                // 只敲了一个触发符时，回车仍然是发送；不要把 "/" 变成命令选中
-                                if (state.textContent.text.toString().trim() in BARE_COMPLETION_TRIGGERS) {
-                                    completionList = null
-                                    if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
-                                        onSendMessage()
-                                    }
-                                    true
-                                } else {
-                                    val item = list.items[completionSelection.coerceIn(0, list.items.lastIndex)]
-                                    state.applyCompletion(list.replacementRange, item)
-                                    item.onSelected?.invoke()
-                                    completionList = null
-                                    true
+                        Key.Enter, Key.NumPadEnter -> {
+                            if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
+                                false
+                            } else if (enterSending ||
+                                SystemClock.uptimeMillis() - lastEnterSendAt < ENTER_DEDUP_WINDOW_MS
+                            ) {
+                                // 候选"选中并发送"进行中 / 刚发送完：吞掉同一次 Enter 的重复事件，
+                                // 避免把换行插进待发送文本或清空后的输入框
+                                true
+                            } else {
+                                when (val action = currentEnterAction(event.isShiftPressed, list)) {
+                                    // Shift+Enter 换行 / IME 组合中：交还 TextField / IME 默认处理
+                                    ChatInputEnterAction.Newline,
+                                    ChatInputEnterAction.None,
+                                        -> false
+
+                                    else -> performEnterAction(action, list)
                                 }
                             }
-
-                            else -> false
                         }
+
+                        else -> false
                     }
                 },
             shape = MaterialTheme.shapes.largeIncreased,
@@ -679,17 +771,26 @@ private fun TextInputRow(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default
             ),
-            onKeyboardAction = {
-                val list = completionList
-                val bareTrigger = state.textContent.text.toString().trim() in BARE_COMPLETION_TRIGGERS
-                if (list != null && list.items.isNotEmpty() && !bareTrigger) {
-                    val item = list.items[completionSelection.coerceIn(0, list.items.lastIndex)]
-                    state.applyCompletion(list.replacementRange, item)
-                    item.onSelected?.invoke()
-                    completionList = null
-                } else if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
-                    completionList = null
-                    onSendMessage()
+            onKeyboardAction = { onEditCommand ->
+                if (!enterSending &&
+                    SystemClock.uptimeMillis() - lastEnterSendAt >= ENTER_DEDUP_WINDOW_MS
+                ) {
+                    val list = completionList?.takeIf { it.items.isNotEmpty() }
+                    when (val action = currentEnterAction(shiftPressed = false, list = list)) {
+                        is ChatInputEnterAction.SelectOnly ->
+                            list?.let { applyCompletionItem(it, action.index, sendAfterSelect = false) }
+
+                        is ChatInputEnterAction.SelectAndSend ->
+                            list?.let { applyCompletionItem(it, action.index, sendAfterSelect = true) }
+
+                        ChatInputEnterAction.Send -> sendOnce()
+
+                        // sendOnEnter=false 且无候选：执行 IME 默认动作（换行）；空输入时不往输入框里塞换行
+                        ChatInputEnterAction.Newline -> if (!state.isEmpty()) onEditCommand()
+
+                        // IME 仍在组合文本：不发送、不选候选，也不触发默认编辑动作
+                        ChatInputEnterAction.None -> Unit
+                    }
                 }
             },
             colors = TextFieldDefaults.colors().copy(
@@ -713,11 +814,6 @@ private fun TextInputRow(
                     }
                 }
             },
-            leadingIcon = if (quickMessages.isNotEmpty()) {
-                {
-                    QuickMessageButton(quickMessages = quickMessages, state = state)
-                }
-            } else null,
         )
         if (isFullScreen) {
             FullScreenEditor(state = state) {
@@ -728,7 +824,10 @@ private fun TextInputRow(
 }
 
 private const val MAX_COMPLETION_ITEMS = 8
-private val BARE_COMPLETION_TRIGGERS = setOf("/", "@")
+private const val TAG = "ChatInput"
+
+/** 同一次 Enter 可能同时触发硬件 key event 与 IME action；该窗口内只发送一次。 */
+private const val ENTER_DEDUP_WINDOW_MS = 300L
 
 @Composable
 private fun CompletionPopup(
@@ -828,54 +927,6 @@ private fun ChatInputState.applyCompletion(
     textContent.edit {
         replace(start, end, item.insertText)
         selection = TextRange(start + item.insertText.length)
-    }
-}
-
-@Composable
-private fun QuickMessageButton(
-    quickMessages: List<QuickMessage>,
-    state: ChatInputState,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    IconButton(
-        onClick = {
-            expanded = !expanded
-        }) {
-        Icon(HugeIcons.Zap, null)
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .widthIn(min = 200.dp, max = 360.dp)
-        ) {
-            quickMessages.forEach { quickMessage ->
-                Surface(
-                    onClick = {
-                        state.appendText(quickMessage.content)
-                        expanded = false
-                    },
-                    color = Color.Transparent,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp)
-                    ) {
-                        Text(
-                            text = quickMessage.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = quickMessage.content,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

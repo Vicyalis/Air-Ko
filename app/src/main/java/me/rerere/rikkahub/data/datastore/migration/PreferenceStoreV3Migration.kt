@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.datastore.migration
 
 import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +27,7 @@ class PreferenceStoreV3Migration : DataMigration<Preferences> {
         prefs[SettingsStore.ASSISTANTS] = migratedAssistants
 
         // 合并已有的全局快捷消息（防止重复）
-        val existingQuickMessages = prefs[SettingsStore.QUICK_MESSAGES]?.let { json ->
+        val existingQuickMessages = prefs[LEGACY_QUICK_MESSAGES]?.let { json ->
             runCatching<JsonArray> {
                 JsonInstant.parseToJsonElement(json).jsonArray
             }.getOrElse { JsonArray(emptyList()) }
@@ -43,7 +44,7 @@ class PreferenceStoreV3Migration : DataMigration<Preferences> {
             }
         )
 
-        prefs[SettingsStore.QUICK_MESSAGES] = JsonInstant.encodeToString(merged)
+        prefs[LEGACY_QUICK_MESSAGES] = JsonInstant.encodeToString(merged)
         prefs[SettingsStore.VERSION] = 3
 
         return prefs.toPreferences()
@@ -106,3 +107,6 @@ internal fun migrateAssistantsQuickMessages(
         JsonInstant.encodeToString(migratedAssistants) to JsonArray(allQuickMessages)
     }.getOrElse { assistantsJson to JsonArray(emptyList()) }
 }
+
+/** V3 迁移期间的临时 key: 后来在 V5 被一次性清理, 这里保留旧 key 常量以便升级链复用。 */
+private val LEGACY_QUICK_MESSAGES = stringPreferencesKey("quick_messages")

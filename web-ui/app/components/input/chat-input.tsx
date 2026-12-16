@@ -12,12 +12,10 @@ import {
   Square,
   Video,
   X,
-  Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { useCurrentAssistant } from "~/hooks/use-current-assistant";
 import { ModelList } from "~/components/input/model-list";
 import { ReasoningPickerButton } from "~/components/input/reasoning-picker";
 import { SearchPickerButton } from "~/components/input/search-picker";
@@ -203,24 +201,6 @@ function ChatInputInner({
   const pasteLongTextThreshold = useSettingsStore(
     (state) => state.settings?.displaySetting.pasteLongTextThreshold ?? 1000,
   );
-  const { currentAssistant, settings } = useCurrentAssistant();
-
-  const quickMessages = React.useMemo(() => {
-    const ids = currentAssistant?.quickMessageIds;
-    const allQuickMessages = settings?.quickMessages ?? [];
-    if (!Array.isArray(ids) || ids.length === 0 || allQuickMessages.length === 0) {
-      return [] as QuickMessageOption[];
-    }
-    const idSet = new Set(ids);
-    return allQuickMessages
-      .filter((qm) => idSet.has(qm.id))
-      .map((qm) => ({
-        title: qm.title.trim() || t("chat.quick_message_default_title"),
-        content: qm.content.trim(),
-      }))
-      .filter((item): item is QuickMessageOption => item.content.length > 0);
-  }, [currentAssistant?.quickMessageIds, settings?.quickMessages, t]);
-
   const imageInputRef = React.useRef<HTMLInputElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -239,7 +219,7 @@ function ChatInputInner({
     ready && !disabled && !isGenerating && !uploading && !submitting;
   const canSwitchModel =
     ready && !disabled && !isGenerating && !uploading && !submitting;
-  const canUseQuickMessage = ready && !disabled && !uploading && !submitting;
+  const canUseSuggestion = ready && !disabled && !uploading && !submitting;
   const actionDisabled = submitting || uploading || (!canStop && !canSend);
 
   React.useEffect(() => {
@@ -343,25 +323,9 @@ function ChatInputInner({
     [error, onValueChange],
   );
 
-  const handleQuickMessageSelect = React.useCallback(
-    (content: string) => {
-      if (!canUseQuickMessage || !content) {
-        return;
-      }
-
-      const needLineBreak = value.length > 0 && !value.endsWith("\n");
-      onValueChange(`${value}${needLineBreak ? "\n" : ""}${content}`);
-      if (error) {
-        setError(null);
-      }
-      textareaRef.current?.focus();
-    },
-    [canUseQuickMessage, error, onValueChange, value],
-  );
-
   const handleSuggestionSelect = React.useCallback(
     (suggestion: string) => {
-      if (!canUseQuickMessage || !suggestion) {
+      if (!canUseSuggestion || !suggestion) {
         return;
       }
 
@@ -371,7 +335,7 @@ function ChatInputInner({
       }
       textareaRef.current?.focus();
     },
-    [canUseQuickMessage, error, onSuggestionClick],
+    [canUseSuggestion, error, onSuggestionClick],
   );
 
   const handleKeyDown = React.useCallback(
@@ -537,7 +501,7 @@ function ChatInputInner({
                 <button
                   key={`${suggestion}-${index}`}
                   type="button"
-                  disabled={!canUseQuickMessage}
+                  disabled={!canUseSuggestion}
                   className={cn(
                     "shrink-0 rounded-lg border bg-background px-3 py-1 text-xs text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50",
                   )}
@@ -705,11 +669,6 @@ function ChatInputInner({
                 conversation={conversation}
                 disabled={!canSwitchModel}
               />
-              <QuickMessageButton
-                quickMessages={quickMessages}
-                disabled={!canUseQuickMessage}
-                onSelect={handleQuickMessageSelect}
-              />
             </div>
             <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1">
               <ModelList
@@ -757,63 +716,3 @@ function ChatInputInner({
 
 export const ChatInput = React.memo(ChatInputInner);
 ChatInput.displayName = "ChatInput";
-
-type QuickMessageOption = {
-  title: string;
-  content: string;
-};
-
-interface QuickMessageButtonProps {
-  quickMessages: QuickMessageOption[];
-  disabled?: boolean;
-  onSelect: (content: string) => void;
-}
-
-function QuickMessageButton({
-  quickMessages,
-  disabled = false,
-  onSelect,
-}: QuickMessageButtonProps) {
-  if (quickMessages.length === 0) {
-    return null;
-  }
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={disabled}
-          className="size-8 rounded-full text-muted-foreground hover:text-foreground"
-        >
-          <Zap className="size-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-[min(92vw,20rem)] max-h-64 overflow-y-auto" side="top" align="start">
-        {quickMessages.map((quickMessage, index) => {
-          const key = `${quickMessage.title}-${index}`;
-          return (
-            <DropdownMenuItem
-              key={key}
-              className="items-start"
-              onClick={() => {
-                onSelect(quickMessage.content);
-              }}
-            >
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium">
-                  {quickMessage.title}
-                </div>
-                <div className="text-muted-foreground mt-0.5 line-clamp-2 text-xs">
-                  {quickMessage.content}
-                </div>
-              </div>
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}

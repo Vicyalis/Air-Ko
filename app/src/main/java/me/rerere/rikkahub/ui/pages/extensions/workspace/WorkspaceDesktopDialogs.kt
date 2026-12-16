@@ -9,13 +9,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
@@ -49,14 +46,6 @@ internal fun desktopSchemeLabel(desktop: WorkspaceDesktop): String = stringResou
     when (desktop) {
         WorkspaceDesktop.NONE -> R.string.wp5_desktop_scheme_none
         WorkspaceDesktop.CODE_SERVER -> R.string.wp5_desktop_scheme_code_server
-        WorkspaceDesktop.NOVNC -> R.string.wp5_desktop_scheme_novnc
-        WorkspaceDesktop.JUPYTER -> R.string.wp5_desktop_scheme_jupyter
-        WorkspaceDesktop.GNOME -> R.string.wp5_desktop_scheme_gnome
-        WorkspaceDesktop.NIRI -> R.string.wp5_desktop_scheme_niri
-        WorkspaceDesktop.KDE -> R.string.wp5_desktop_scheme_kde
-        WorkspaceDesktop.CINNAMON -> R.string.wp5_desktop_scheme_cinnamon
-        WorkspaceDesktop.HYPRLAND -> R.string.wp5_desktop_scheme_hyprland
-        WorkspaceDesktop.CUSTOM -> R.string.wp5_desktop_scheme_custom
     }
 )
 
@@ -65,14 +54,6 @@ internal fun desktopSchemeSummary(desktop: WorkspaceDesktop): String = stringRes
     when (desktop) {
         WorkspaceDesktop.NONE -> R.string.wp5_desktop_scheme_summary_none
         WorkspaceDesktop.CODE_SERVER -> R.string.wp5_desktop_scheme_summary_code_server
-        WorkspaceDesktop.NOVNC -> R.string.wp5_desktop_scheme_summary_novnc
-        WorkspaceDesktop.JUPYTER -> R.string.wp5_desktop_scheme_summary_jupyter
-        WorkspaceDesktop.GNOME -> R.string.wp5_desktop_scheme_summary_gnome
-        WorkspaceDesktop.NIRI -> R.string.wp5_desktop_scheme_summary_niri
-        WorkspaceDesktop.KDE -> R.string.wp5_desktop_scheme_summary_kde
-        WorkspaceDesktop.CINNAMON -> R.string.wp5_desktop_scheme_summary_cinnamon
-        WorkspaceDesktop.HYPRLAND -> R.string.wp5_desktop_scheme_summary_hyprland
-        WorkspaceDesktop.CUSTOM -> R.string.wp5_desktop_scheme_summary_custom
     }
 )
 
@@ -234,23 +215,15 @@ internal fun LogTailBox(
 /**
  * 桌面方案选择器。
  *
- * 创建与编辑工作区共用: 选中方案后才让用户填自定义命令/端口, 顺便把体积与耗时摊开讲清楚。
+ * 创建与编辑工作区共用: 只提供 code-server 与不启用桌面, 顺便把体积与耗时摊开讲清楚。
  */
 @Composable
 internal fun DesktopSchemePickerDialog(
     initialDesktop: WorkspaceDesktop,
-    initialCommand: String,
-    initialPort: Int,
     onDismiss: () -> Unit,
-    onConfirm: (WorkspaceDesktop, String, Int) -> Unit,
+    onConfirm: (WorkspaceDesktop) -> Unit,
 ) {
     var desktop by rememberSaveable { mutableStateOf(initialDesktop) }
-    var command by rememberSaveable { mutableStateOf(initialCommand) }
-    var portText by rememberSaveable { mutableStateOf(initialPort.takeIf { it > 0 }?.toString().orEmpty()) }
-
-    val parsedPort = portText.trim().toIntOrNull()
-    val portInvalid = portText.isNotBlank() && (parsedPort == null || !WorkspaceDesktopCatalog.isValidPort(parsedPort))
-    val commandMissing = desktop == WorkspaceDesktop.CUSTOM && command.isBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -268,33 +241,6 @@ internal fun DesktopSchemePickerDialog(
                     )
                 }
 
-                if (desktop == WorkspaceDesktop.CUSTOM) {
-                    OutlinedTextField(
-                        value = command,
-                        onValueChange = { command = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.wp5_desktop_custom_command_label)) },
-                        placeholder = { Text(stringResource(R.string.wp5_desktop_custom_command_placeholder)) },
-                        singleLine = true,
-                        isError = commandMissing,
-                        supportingText = if (commandMissing) {
-                            { Text(stringResource(R.string.wp5_desktop_custom_command_required)) }
-                        } else null,
-                    )
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.wp5_desktop_custom_port_label)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = portInvalid,
-                        supportingText = if (portInvalid) {
-                            { Text(stringResource(R.string.wp5_desktop_custom_port_error)) }
-                        } else null,
-                    )
-                }
-
                 desktopEstimateText(desktop)?.let { estimate ->
                     Text(
                         text = estimate,
@@ -306,8 +252,7 @@ internal fun DesktopSchemePickerDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(desktop, command.trim(), parsedPort ?: 0) },
-                enabled = !portInvalid && !commandMissing,
+                onClick = { onConfirm(desktop) },
             ) {
                 Text(stringResource(R.string.common_save))
             }

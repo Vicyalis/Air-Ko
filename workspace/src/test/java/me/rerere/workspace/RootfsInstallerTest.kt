@@ -56,8 +56,8 @@ class RootfsInstallerTest {
     }
 
     @Test
-    fun `extract handles alpine style rootfs`() {
-        // Alpine minirootfs 以根目录条目 "./" 开头, 且 /bin/sh 是指向 /bin/busybox 的绝对路径软链
+    fun `extract handles rootfs with leading dot-slash entries and absolute symlinks`() {
+        // 某些 rootfs 以根目录条目 "./" 开头, 且 /bin/sh 是指向 /bin/busybox 的绝对路径软链
         val archive = tmp.newFile("rootfs.tar.gz")
         GZIPOutputStream(archive.outputStream()).use { out ->
             out.writeTarEntry("./", '5', ByteArray(0))

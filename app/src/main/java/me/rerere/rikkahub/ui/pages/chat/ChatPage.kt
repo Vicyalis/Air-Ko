@@ -78,6 +78,10 @@ import me.rerere.rikkahub.data.plugin.PluginManager
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.completion.buildMentionCompletionProviders
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
+import me.rerere.rikkahub.ui.components.agent.AgentPowerEffect
+import me.rerere.rikkahub.ui.components.agent.AgentTopBarStatus
+import me.rerere.rikkahub.ui.components.agent.AgentHomePanel
+import me.rerere.rikkahub.ui.pages.call.RealtimeCallActivity
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.device.DeviceControlState
@@ -258,6 +262,7 @@ private fun ChatPageContent(
     onClearAllErrors: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     // 引用/追问后把焦点送回输入框，用户可以立刻接着打字
     val inputFocusRequester = remember { FocusRequester() }
     val toaster = LocalToaster.current
@@ -284,8 +289,6 @@ private fun ChatPageContent(
         setting.mcpServers,
         setting.modeInjections,
         setting.lorebooks,
-        setting.quickMessages,
-        assistant.quickMessageIds,
         assistant.enabledSkills,
         assistant.mcpServers,
         conversation.modeInjectionIds,
@@ -307,14 +310,16 @@ private fun ChatPageContent(
             conversation = conversation,
             skillManager = skillManager,
             plugins = installedPlugins,
+            // 候选的 onSelected 是 suspend：按 Enter 选中并发送时先 await 这些副作用落地
+            // （启用技能/MCP/插件、保存会话注入绑定），再发送消息，避免请求看不到新配置。
             onEnableSkill = { name ->
-                vm.updateAssistant(assistant.copy(enabledSkills = assistant.enabledSkills + name))
+                vm.updateAssistant(assistant.copy(enabledSkills = assistant.enabledSkills + name)).join()
             },
             onEnableMcp = { serverId ->
-                vm.updateAssistant(assistant.copy(mcpServers = assistant.mcpServers + serverId))
+                vm.updateAssistant(assistant.copy(mcpServers = assistant.mcpServers + serverId)).join()
             },
             onEnablePlugin = { pluginId ->
-                vm.updateSettings { it.copy(enabledPluginIds = it.enabledPluginIds + pluginId) }
+                vm.updateSettings { it.copy(enabledPluginIds = it.enabledPluginIds + pluginId) }.join()
             },
             onToggleModeInjection = { injectionId ->
                 val ids = if (injectionId in conversation.modeInjectionIds) {
@@ -323,7 +328,7 @@ private fun ChatPageContent(
                     conversation.modeInjectionIds + injectionId
                 }
                 vm.updateConversation(conversation.copy(modeInjectionIds = ids))
-                vm.saveConversationAsync()
+                vm.saveConversationAsync().join()
             },
             onToggleLorebook = { lorebookId ->
                 val ids = if (lorebookId in conversation.lorebookIds) {
@@ -332,12 +337,13 @@ private fun ChatPageContent(
                     conversation.lorebookIds + lorebookId
                 }
                 vm.updateConversation(conversation.copy(lorebookIds = ids))
-                vm.saveConversationAsync()
+                vm.saveConversationAsync().join()
             },
         )
     }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
+    AgentPowerEffect(power = setting.agentPower)
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -366,9 +372,18 @@ private fun ChatPageContent(
                 )
             },
             bottomBar = {
-                val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
-                val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
-                ChatInput(
+                Column {
+                    // 首页 Agent 入口（第 1/9/10/18/19/23 条）：虚拟屏、语音/视频通话、实验开关；
+                    // 虚拟屏在后台运行时在这里持续显示，返回主屏也能一键查看/停止。
+                    AgentHomePanel(
+                        onOpenVirtualScreen = { navController.navigate(Screen.VirtualScreen) },
+                        onStartVoiceCall = { RealtimeCallActivity.start(context, conversation.id, video = false) },
+                        onStartVideoCall = { RealtimeCallActivity.start(context, conversation.id, video = true) },
+                        onOpenAgentLab = { navController.navigate(Screen.AgentLab) },
+                    )
+                    val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
+                    val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
+                    ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,
@@ -436,6 +451,7 @@ private fun ChatPageContent(
                         showFilesSheet = true
                     },
                 )
+                }
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
@@ -678,6 +694,7 @@ private fun TopBar(
             }
         },
         actions = {
+            AgentTopBarStatus(onClick = { navController.navigate(Screen.AgentLab) })
             // 设备控制三色灯: 开关在设置里（默认开），点开是状态卡
             if (settings.deviceControlShowIndicator) {
                 DeviceControlStatusDot(

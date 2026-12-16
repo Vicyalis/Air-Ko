@@ -23,7 +23,6 @@ import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.data.ai.mcp.uniqueMcpServerName
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.PromptInjection
-import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.plugin.PluginManager
 import me.rerere.rikkahub.data.plugin.PluginManifest
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
@@ -53,7 +52,7 @@ data class RecommendInstallResult(
 /**
  * 把推荐条目真正装进 App：
  * - skill → 解压/落盘到沙箱 `filesDir/skills`（工作区终端里就是 `/skills`）
- * - prompt / quick_message → 写进设置里的对应表
+ * - prompt → 写进设置里的模式注入表
  * - mcp → 生成可用的 MCP 配置并写入 MCP 设置（仅远程类；本地 npx/uvx/docker 需要先在终端跑起来）
  *
  * 安全约束（见设计规格 §9 的坑②）：
@@ -103,7 +102,6 @@ class RecommendInstaller(
             when (entry.type) {
                 RecommendType.SKILL -> installSkill(entry, payload, steps)
                 RecommendType.PROMPT -> installPrompt(entry, payload, steps)
-                RecommendType.QUICK_MESSAGE -> installQuickMessage(entry, payload, steps)
                 RecommendType.MCP -> error("MCP 已在上面单独处理")
                 RecommendType.PLUGIN -> error("DSH 插件已在上面单独处理")
             }
@@ -227,35 +225,6 @@ class RecommendInstaller(
         return RecommendInstallResult(
             success = true,
             message = "提示词「${entry.name}」已加入模式注入",
-            steps = steps,
-            identity = entry.identity,
-        )
-    }
-
-    private suspend fun installQuickMessage(
-        entry: RecommendEntry,
-        payload: ByteArray,
-        steps: MutableList<String>,
-    ): RecommendInstallResult {
-        val content = payload.toString(Charsets.UTF_8).trim()
-        if (content.isEmpty()) {
-            return RecommendInstallResult(false, "快捷消息内容为空，已取消", steps)
-        }
-        settingsStore.update { settings ->
-            val existing = settings.quickMessages.firstOrNull { it.title == entry.name }
-            val message = QuickMessage(title = entry.name, content = content)
-            settings.copy(
-                quickMessages = if (existing != null) {
-                    settings.quickMessages.map { if (it.id == existing.id) message.copy(id = existing.id) else it }
-                } else {
-                    settings.quickMessages + message
-                }
-            )
-        }
-        steps += "已写入快捷消息列表"
-        return RecommendInstallResult(
-            success = true,
-            message = "快捷消息「${entry.name}」已添加",
             steps = steps,
             identity = entry.identity,
         )

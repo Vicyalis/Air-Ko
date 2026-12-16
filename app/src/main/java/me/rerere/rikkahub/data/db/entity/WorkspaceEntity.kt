@@ -36,14 +36,10 @@ data class WorkspaceEntity(
     val toolApprovals: String = "{}",
     @ColumnInfo("shell_compatibility_mode", defaultValue = "0")
     val shellCompatibilityMode: Boolean = false,
-    // 工作区桌面方案 (none / code-server / novnc / jupyter / custom) 与其自定义参数。
+    // 工作区桌面方案 (none / code-server)。
     // 取值是 WorkspaceDesktop.id, 默认 none 表示用户没启用桌面。
     @ColumnInfo("desktop", defaultValue = "none")
     val desktop: String = WorkspaceDesktop.NONE.id,
-    @ColumnInfo("desktop_custom_command", defaultValue = "")
-    val desktopCustomCommand: String = "",
-    @ColumnInfo("desktop_custom_port", defaultValue = "0")
-    val desktopCustomPort: Int = 0,
     // Android 共享目录；空串表示仍使用 App 私有 files 目录。
     @ColumnInfo("shared_dir_path", defaultValue = "")
     val sharedDirPath: String = "",

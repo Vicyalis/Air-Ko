@@ -5,8 +5,6 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.event.AppEventBus
-import me.rerere.rikkahub.data.security.SshSecretStore
-import me.rerere.rikkahub.data.ssh.SshManager
 import me.rerere.rikkahub.data.sync.terminal.TerminalRestoreManager
 import me.rerere.rikkahub.service.ChatNotificationManager
 import me.rerere.rikkahub.service.ChatService
@@ -60,7 +58,7 @@ val appModule = module {
         WorkspaceTerminalSessionManager(get(), get(), get())
     }
 
-    // 桌面 (code-server / noVNC / Jupyter) 的安装与启停跨页面存活, 因此和终端会话一样挂 AppScope
+    // 桌面 (code-server) 的安装与启停跨页面存活, 因此和终端会话一样挂 AppScope
     single {
         WorkspaceDesktopManager(
             context = get(),
@@ -92,10 +90,6 @@ val appModule = module {
         )
     }
 
-    single { SshSecretStore(get()) }
-
-    single { SshManager(context = get(), secretStore = get()) }
-
     single {
         ChatToolFactory(
             memoryRepository = get(),
@@ -104,7 +98,6 @@ val appModule = module {
             mcpManager = get(),
             skillManager = get(),
             workspaceRepository = get(),
-            sshManager = get(),
         )
     }
 

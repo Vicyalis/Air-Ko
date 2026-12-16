@@ -30,14 +30,13 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.canResumeToolExecution
-import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
@@ -51,10 +50,11 @@ import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
+import me.rerere.rikkahub.agentcontrol.AgentControlHub
+import me.rerere.rikkahub.agentcontrol.AgentControlService
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
 import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
-import me.rerere.rikkahub.data.ai.transformers.SshReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
@@ -88,9 +88,11 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.usage.UsageLedger
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import me.rerere.rikkahub.utils.applyPlaceholders
+import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import kotlin.uuid.Uuid
 
@@ -203,8 +205,6 @@ class ChatService(
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
     private val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository)
-    // SSH 远程主机列表注入（只在配置了主机时生效）
-    private val sshReminderTransformer = SshReminderTransformer(settingsStore)
 
     private val sessionManager = ConversationSessionManager(
         scope = appScope,
@@ -242,6 +242,26 @@ class ChatService(
     // 生成完成流
     private val _generationDoneFlow = MutableSharedFlow<Uuid>()
     val generationDoneFlow: SharedFlow<Uuid> = _generationDoneFlow.asSharedFlow()
+
+    // W2/W3：跨会话正在运行的任务集合，用于顶部/悬浮胶囊/通知/唤醒锁的实时状态。
+    private val activeRunIds: MutableSet<Uuid> = ConcurrentHashMap.newKeySet()
+
+    private fun markRunStarted(conversationId: Uuid, label: String) {
+        activeRunIds.add(conversationId)
+        AgentControlHub.setRunActive(conversationId.toString(), label, true)
+        runCatching { AgentControlService.start(context) }
+    }
+
+    private fun markRunFinished(conversationId: Uuid) {
+        activeRunIds.remove(conversationId)
+        AgentControlHub.setWaitingApproval(false)
+        val remaining = activeRunIds.firstOrNull()
+        if (remaining != null) {
+            AgentControlHub.setRunActive(remaining.toString(), "${activeRunIds.size} 个任务运行中", true)
+        } else {
+            AgentControlHub.setRunActive(conversationId.toString(), null, false)
+        }
+    }
 
     fun cleanup() = runCatching { sessionManager.cleanup() }
 
@@ -658,6 +678,10 @@ class ChatService(
         }
         val useExternalWebSearch = shouldUseExternalWebSearch(assistant, model)
 
+        // W3 durable（24 根治）：流式期间每 2s 落一次快照，进程被强杀最多丢最后 ~2s 的增量；
+        // 结束时 onCompletion 仍会做最终落库。由 collect 串行调用，避免旧快照晚到覆盖新快照。
+        var lastSnapshotSavedAt = 0L
+
         runCatching {
 
             // reset suggestions
@@ -674,8 +698,8 @@ class ChatService(
                 }
             }
 
-            // check invalid messages
-            checkInvalidMessages(conversationId)
+            // W1 止血（24）：把被中断、无法恢复的未执行工具"封存"为 error 结果，而不是删除整条助手消息
+            sealInterruptedAssistants(conversationId)
             val conversation = getConversationFlow(conversationId).value
 
             val tools = try {
@@ -702,6 +726,7 @@ class ChatService(
 
             // start generating
             val session = sessionManager.getOrCreate(conversationId)
+            markRunStarted(conversationId, senderName)
             generationLoop.generateText(
                 settings = settings,
                 model = model,
@@ -722,7 +747,6 @@ class ChatService(
                     addAll(inputTransformers)
                     add(templateTransformer)
                     add(workspaceReminderTransformer)
-                    add(sshReminderTransformer)
                 },
                 outputTransformers = outputTransformers,
                 tools = tools,
@@ -731,6 +755,7 @@ class ChatService(
                 // conflate 丢掉积压的中间帧，避免主线程被 chunk 淹没后反压上游 SSE。
                 .conflate()
                 .onCompletion {
+                markRunFinished(conversationId)
                 // 可能被取消了，或者意外结束，兜底更新
                 val updatedConversation = try {
                     session.finishGeneration { conversation ->
@@ -762,6 +787,19 @@ class ChatService(
                             ?: current.updateCurrentMessages(chunk.messages)
                         // 流式期间不会删除附件（只会追加），文件回收留到本轮结束的 saveConversation
                         updateConversation(conversationId, updatedConversation, checkFiles = false)
+                        AgentControlHub.setWaitingApproval(
+                            updatedConversation.currentMessages.lastOrNull()?.parts?.any {
+                                it is UIMessagePart.Tool && it.isPending
+                            } == true
+                        )
+
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastSnapshotSavedAt >= 2_000L) {
+                            lastSnapshotSavedAt = nowMs
+                            runCatching {
+                                saveConversation(conversationId, updatedConversation, scheduleNext = false)
+                            }.onFailure { Log.w(TAG, "periodic snapshot save failed", it) }
+                        }
 
                         // 通知等边缘副作用由 ChatNotificationManager 消费；
                         // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
@@ -796,83 +834,65 @@ class ChatService(
         }
     }
 
-    // ---- 检查无效消息 ----
+    // ---- 封存被中断的未执行工具（W1 止血；完整 durable 生成留给 W3） ----
 
-    private fun checkInvalidMessages(conversationId: Uuid) {
+    /**
+     * 24 的第一刀：不再删除"含未执行工具"的 assistant 消息（那会连带删掉同一条消息里已经生成的
+     * 正文/推理/附件与历史位置），而是保留消息，只给无法恢复的未执行工具写回结构化的 cancelled
+     * error output，使 `isExecuted=true`，下一轮请求可合法重放。
+     *
+     * 有 Pending（等审批）或有 Approved/Denied/Answered（待审批恢复）的节点保持原样：
+     * 前者与 A1.4 的 WaitForApproval 一致，后者交给审批恢复后的整批执行。
+     * 幂等：已封存的工具已有 output，重复调用不会再写。
+     */
+    private fun sealInterruptedAssistants(conversationId: Uuid) {
         val conversation = getConversationFlow(conversationId).value
-        var messagesNodes = conversation.messageNodes
-
-        // 移除无效 tool (未执行的 Tool)
-        messagesNodes = messagesNodes.mapIndexed { _, node ->
-            // Check for Tool type with non-executed tools
-            val hasPendingTools = node.currentMessage.getTools().any { !it.isExecuted }
-
-            if (hasPendingTools) {
-                // Keep messages that are ready to resume, such as approved/denied/answered tools.
-                val hasResumableTool = node.currentMessage.getTools().any {
-                    !it.isExecuted && it.approvalState.canResumeToolExecution()
+        val result = conversation.messageNodes.sealInterruptedAssistants()
+        val normalizedNodes = result.nodes
+            .map { node ->
+                if (node.messages.isNotEmpty() && node.selectIndex !in node.messages.indices) {
+                    node.copy(selectIndex = 0)
+                } else {
+                    node
                 }
-                if (hasResumableTool) {
-                    return@mapIndexed node
-                }
-
-                // If all tools are executed, it's valid
-                val allToolsExecuted = node.currentMessage.getTools().all { it.isExecuted }
-                if (allToolsExecuted && node.currentMessage.getTools().isNotEmpty()) {
-                    return@mapIndexed node
-                }
-
-                // Remove messages that still have unresolved tool approvals.
-                return@mapIndexed node.copy(
-                    messages = node.messages.filter { it.id != node.currentMessage.id },
-                    selectIndex = node.selectIndex - 1
-                )
             }
-            node
-        }
-
-        // 更新index
-        messagesNodes = messagesNodes.map { node ->
-            if (node.messages.isNotEmpty() && node.selectIndex !in node.messages.indices) {
-                node.copy(selectIndex = 0)
-            } else {
-                node
-            }
-        }
-
-        // 移除无效消息
-        messagesNodes = messagesNodes.filter { it.messages.isNotEmpty() }
-
-        updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
-    }
-
-    private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool {
-        return tool.copy(
-            output = listOf(
-                UIMessagePart.Text(
-                    """{"status":"cancelled","error":"Generation cancelled by user before tool execution completed."}"""
-                )
+            .filter { it.messages.isNotEmpty() }
+        if (normalizedNodes == conversation.messageNodes && !result.changed) return
+        if (result.changed) {
+            Log.i(
+                TAG,
+                "sealInterruptedAssistants: conversation=$conversationId " +
+                    "sealedTools=${result.sealedToolCallIds.size} " +
+                    "nodeIndices=${result.sealedNodeIndices} toolCallIds=${result.sealedToolCallIds}",
             )
-        )
+        }
+        updateConversation(conversationId, conversation.copy(messageNodes = normalizedNodes))
     }
 
+    /**
+     * 停止生成 / 发送排队消息前调用：与 [sealInterruptedAssistants] 统一为同一套封存逻辑——
+     * 对所有"无 Pending、无可恢复工具"的节点封存；有 Pending / resumable 的保持不动。
+     */
     private suspend fun finishInterruptedPendingTools(conversationId: Uuid) {
         val currentConversation = getConversationFlow(conversationId).value
-        val lastNode = currentConversation.messageNodes.lastOrNull() ?: return
-        val lastMessage = lastNode.currentMessage
-        val updatedMessage = lastMessage.finishPendingTools(::cancelToolByUser)
-        if (updatedMessage == lastMessage) {
-            return
-        }
-
-        val updatedConversation = currentConversation.copy(
-            messageNodes = currentConversation.messageNodes.dropLast(1) + lastNode.copy(
-                messages = lastNode.messages.map { message ->
-                    if (message.id == lastMessage.id) updatedMessage else message
+        val result = currentConversation.messageNodes.sealInterruptedAssistants()
+        if (!result.changed) return
+        val nodes = result.nodes
+            .map { node ->
+                if (node.messages.isNotEmpty() && node.selectIndex !in node.messages.indices) {
+                    node.copy(selectIndex = 0)
+                } else {
+                    node
                 }
-            )
+            }
+            .filter { it.messages.isNotEmpty() }
+        Log.i(
+            TAG,
+            "finishInterruptedPendingTools: conversation=$conversationId " +
+                "sealedTools=${result.sealedToolCallIds.size} " +
+                "nodeIndices=${result.sealedNodeIndices} toolCallIds=${result.sealedToolCallIds}",
         )
-        saveConversation(conversationId, updatedConversation)
+        saveConversation(conversationId, currentConversation.copy(messageNodes = nodes))
     }
 
     // ---- 生成标题 ----
@@ -912,6 +932,7 @@ class ChatService(
                 ),
                 params = backgroundTextGenerationParams(model, conversationId, settings.fastModelReasoningLevel),
             )
+            recordBackgroundUsage("title", model, provider.name, result.usage, conversationId)
 
             // 只更新标题列（含 FTS 标题），不再整会话重读 + 全量重写
             val title = result.message.toText().trim()
@@ -965,6 +986,7 @@ class ChatService(
                 ),
                 params = backgroundTextGenerationParams(model, conversationId, settings.fastModelReasoningLevel),
             )
+            recordBackgroundUsage("suggestion", model, provider.name, result.usage, conversationId)
             val suggestions =
                 result.message.toText().split("\n").map { it.trim() }
                     .filter { it.isNotBlank() }
@@ -1046,6 +1068,7 @@ class ChatService(
                 messages = listOf(UIMessage.user(prompt)),
                 params = backgroundTextGenerationParams(model, conversationId),
             )
+            recordBackgroundUsage("compaction", model, provider.name, result.usage, conversationId)
 
             return result.message.toText().trim().takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Failed to generate compressed summary")
@@ -1262,7 +1285,11 @@ class ChatService(
         }
     }
 
-    suspend fun saveConversation(conversationId: Uuid, conversation: Conversation) {
+    suspend fun saveConversation(
+        conversationId: Uuid,
+        conversation: Conversation,
+        scheduleNext: Boolean = true,
+    ) {
         val exists = conversationRepo.existsConversationById(conversation.id)
         if (!exists && conversation.title.isBlank() && conversation.messageNodes.isEmpty()) {
             return // 新会话且为空时不保存
@@ -1284,7 +1311,7 @@ class ChatService(
 
         // 删除消息或切换分支也可能解除工具审批阻塞，保存成功后重新检查队列。
         // 调度器仍会检查当前生成任务、待审批工具、暂停状态及编辑占位。
-        dispatchNextQueuedMessage(conversationId)
+        if (scheduleNext) dispatchNextQueuedMessage(conversationId)
     }
 
     // ---- 翻译消息 ----
@@ -1559,6 +1586,25 @@ class ChatService(
     }
 
     // 停止当前会话生成任务（不清理会话缓存）
+    /** DSH-style accounting: background title/suggestion/compaction calls are recorded per request too. */
+    private suspend fun recordBackgroundUsage(
+        kind: String,
+        model: Model,
+        providerName: String?,
+        usage: TokenUsage?,
+        conversationId: Uuid,
+    ) {
+        runCatching {
+            UsageLedger.record(
+                kind = kind,
+                usage = usage,
+                model = model,
+                providerName = providerName,
+                conversationId = conversationId.toString(),
+            )
+        }.onFailure { Log.w(TAG, "record background usage failed: $kind", it) }
+    }
+
     suspend fun stopGeneration(conversationId: Uuid) {
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {

@@ -8,16 +8,13 @@ import me.rerere.hugeicons.stroke.Book03
 import me.rerere.hugeicons.stroke.Book04
 import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.McpServer
-import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
-import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.plugin.InstalledPlugin
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
@@ -27,7 +24,7 @@ import kotlin.uuid.Uuid
  * `/` 与 `@` 的候选来源。
  *
  * - `/`：技能、MCP、插件（启用/绑定到当前会话）；
- * - `@`：快捷消息（插入正文）、模式注入与 Lorebook（切换当前会话绑定）；
+ * - `@`：模式注入与 Lorebook（切换当前会话绑定）；
  *   工作区文件候选仍由 WorkspaceCompletionProvider 提供，两者在同一 range 上合并。
  */
 
@@ -50,7 +47,7 @@ private fun queryOf(context: ChatCompletionContext, range: TextRange): String =
 
 class SkillCompletionProvider(
     private val skillManager: SkillManager,
-    private val onSelect: (String) -> Unit,
+    private val onSelect: suspend (String) -> Unit,
 ) : ChatCompletionProvider {
     override val id: String = "mention_skills"
 
@@ -88,7 +85,7 @@ class SkillCompletionProvider(
 
 class McpCompletionProvider(
     private val servers: List<McpServerConfig>,
-    private val onSelect: (Uuid) -> Unit,
+    private val onSelect: suspend (Uuid) -> Unit,
 ) : ChatCompletionProvider {
     override val id: String = "mention_mcp"
 
@@ -123,7 +120,7 @@ class McpCompletionProvider(
 
 class PluginCompletionProvider(
     private val plugins: List<InstalledPlugin>,
-    private val onSelect: (String) -> Unit,
+    private val onSelect: suspend (String) -> Unit,
 ) : ChatCompletionProvider {
     override val id: String = "mention_plugins"
 
@@ -157,44 +154,13 @@ class PluginCompletionProvider(
     }
 }
 
-class QuickMessageCompletionProvider(
-    private val quickMessages: List<QuickMessage>,
-) : ChatCompletionProvider {
-    override val id: String = "mention_quick_messages"
-
-    override suspend fun complete(context: ChatCompletionContext): ChatCompletionList? {
-        val range = mentionRange(context, '@') ?: return null
-        val query = queryOf(context, range)
-        val items = quickMessages
-            .asSequence()
-            .filter { message ->
-                query.isEmpty() ||
-                    message.title.lowercase().contains(query) ||
-                    message.content.lowercase().contains(query)
-            }
-            .take(MAX_ITEMS)
-            .map { message ->
-                ChatCompletionItem(
-                    label = message.title.ifBlank { message.content.take(24) },
-                    insertText = message.content,
-                    detail = message.content.take(60).replace('\n', ' '),
-                    icon = HugeIcons.MessageAdd01,
-                    sortScore = if (message.title.lowercase().startsWith(query)) 30 else 10,
-                )
-            }
-            .toList()
-        if (items.isEmpty()) return null
-        return ChatCompletionList(id, range, items)
-    }
-}
-
 class PromptCompletionProvider(
     private val modeInjections: List<PromptInjection.ModeInjection>,
     private val lorebooks: List<Lorebook>,
     private val boundModeInjectionIds: Set<Uuid>,
     private val boundLorebookIds: Set<Uuid>,
-    private val onToggleModeInjection: (Uuid) -> Unit,
-    private val onToggleLorebook: (Uuid) -> Unit,
+    private val onToggleModeInjection: suspend (Uuid) -> Unit,
+    private val onToggleLorebook: suspend (Uuid) -> Unit,
 ) : ChatCompletionProvider {
     override val id: String = "mention_prompts"
 
@@ -268,16 +234,15 @@ fun buildMentionCompletionProviders(
     conversation: Conversation,
     skillManager: SkillManager,
     plugins: List<InstalledPlugin>,
-    onEnableSkill: (String) -> Unit,
-    onEnableMcp: (Uuid) -> Unit,
-    onEnablePlugin: (String) -> Unit,
-    onToggleModeInjection: (Uuid) -> Unit,
-    onToggleLorebook: (Uuid) -> Unit,
+    onEnableSkill: suspend (String) -> Unit,
+    onEnableMcp: suspend (Uuid) -> Unit,
+    onEnablePlugin: suspend (String) -> Unit,
+    onToggleModeInjection: suspend (Uuid) -> Unit,
+    onToggleLorebook: suspend (Uuid) -> Unit,
 ): List<ChatCompletionProvider> = listOf(
     SkillCompletionProvider(skillManager, onEnableSkill),
     McpCompletionProvider(settings.mcpServers, onEnableMcp),
     PluginCompletionProvider(plugins, onEnablePlugin),
-    QuickMessageCompletionProvider(settings.getQuickMessagesOfAssistant(assistant)),
     PromptCompletionProvider(
         modeInjections = settings.modeInjections,
         lorebooks = settings.lorebooks,

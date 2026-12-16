@@ -8,6 +8,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.context.LocalTTSState
+import me.rerere.rikkahub.ui.pages.call.RealtimeCallRuntime
 import me.rerere.rikkahub.utils.extractQuotedContentAsText
 import me.rerere.rikkahub.utils.removeBracketedContent
 
@@ -21,6 +22,8 @@ fun TTSAutoPlay(vm: ChatVM, setting: Settings, conversation: Conversation) {
         vm.generationDoneFlow.collect { conversationId ->
             if (conversationId == currentConversation.id &&
                 !vm.voiceSession.state.value.isActive &&
+                // 实时通话页自己负责 TTS；避免普通自动朗读与通话 TTS 双重朗读。
+                !RealtimeCallRuntime.isActive &&
                 updatedSetting.displaySetting.autoPlayTTSAfterGeneration
             ) {
                 val lastMessage = currentConversation.currentMessages.lastOrNull()

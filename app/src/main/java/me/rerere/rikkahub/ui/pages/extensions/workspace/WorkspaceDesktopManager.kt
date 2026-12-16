@@ -438,7 +438,7 @@ class WorkspaceDesktopManager internal constructor(
         } else {
             path
         }
-        // Alpine 默认没有 bash，硬编码 bash 会让所有桌面安装/启动以退出码 127 失败。
+        // 部分 rootfs 没有 bash，硬编码 bash 会让桌面安装/启动以退出码 127 失败。
         // 有 bash 用 bash（脚本里可能有 bash 扩展），否则退回 POSIX sh。
         val shell = "if command -v bash >/dev/null 2>&1; then " +
             "exec bash /workspace/" + executePath + "; else exec sh /workspace/" + executePath + "; fi"
@@ -461,7 +461,7 @@ class WorkspaceDesktopManager internal constructor(
      */
     private fun buildDetachedRunScript(scriptPath: String): String = buildString {
         appendLine(": > ${WorkspaceDesktopCatalog.LOG_PATH}")
-        // Alpine 没有 bash：wrapper 自身可能由 sh 执行，内部也不能硬编码 bash
+        // 部分 rootfs 没有 bash：wrapper 自身可能由 sh 执行，内部也不能硬编码 bash
         appendLine("if command -v bash >/dev/null 2>&1; then bash /workspace/" + scriptPath + "; else sh /workspace/" + scriptPath + "; fi")
         appendLine("__airko_rc=\$?")
         appendLine(
@@ -666,7 +666,7 @@ class WorkspaceDesktopManager internal constructor(
         /** 启动 wrapper 追进日志的退出码标记 (见 buildDetachedRunScript) */
         val START_EXIT_REGEX = Regex("\\[Air-Ko] start exit code: (\\d+)")
 
-        /** 安装的上限; apt/pip 在手机上装 jupyterlab 要几分钟, 留足余量 */
+        /** 安装的上限; 手机上 apt 安装桌面依赖可能要几分钟, 留足余量 */
         const val INSTALL_TIMEOUT_MS = 30 * 60_000L
 
         /** 启停脚本本身只是发信号/拉起进程, 不该跑很久 */
@@ -686,9 +686,8 @@ class WorkspaceDesktopManager internal constructor(
         private const val WARM_UP_TIMEOUT_MS = 8_000L
 
         /**
-         * 停止等待：websockify 退出要先关掉 WebSocket 连接、cage 偶发不吃 SIGTERM，
-         * 真机上优雅退出要 10 秒量级；8 秒窗口会误报「停止失败」（桌面其实已经停了）。
-         * 脚本侧的 -9 兜底（见 Catalog.stopSweep）保证最迟 ~12 秒收干净，30 秒窗口足够。
+         * 停止等待：code-server 的停止脚本先发信号、最多等 10 秒再强杀，
+         * 真机上网络/IO 慢时可能需要几秒；30 秒窗口足够确认端口释放。
          */
         const val STOP_WAIT_MS = 30_000L
 
