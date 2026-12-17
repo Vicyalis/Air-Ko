@@ -52,6 +52,7 @@ import me.rerere.hugeicons.stroke.Clipboard
 import me.rerere.hugeicons.stroke.Cpu
 import me.rerere.hugeicons.stroke.CursorPointer01
 import me.rerere.hugeicons.stroke.Download01
+import me.rerere.hugeicons.stroke.PictureInPictureOn
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.RefreshCw
 import me.rerere.hugeicons.stroke.Settings03
@@ -245,6 +246,22 @@ fun SettingDeviceControlPage() {
                         },
                         leadingContent = {
                             CardGroupIcon(HugeIcons.Cpu, containerColor = containerColor, contentColor = contentColor)
+                        },
+                    )
+                }
+            }
+
+            item("virtualScreen") {
+                // 原「Agent 实验室」的虚拟屏 / 鼠标指针悬浮层 / 敏感权限 / 熄屏后台设置按内容分到这里
+                CardGroup(title = { Text("虚拟屏") }) {
+                    item(
+                        onClick = { navController.navigate(Screen.VirtualScreenSettings) },
+                        headlineContent = { Text("虚拟屏与悬浮控制") },
+                        supportingContent = {
+                            Text("后台虚拟屏、悬浮窗（仅主屏鼠标指针）、敏感权限说明、熄屏与后台运行、唤醒锁")
+                        },
+                        leadingContent = {
+                            CardGroupIcon(HugeIcons.PictureInPictureOn, containerColor = containerColor, contentColor = contentColor)
                         },
                     )
                 }

@@ -159,8 +159,8 @@ class VirtualScreenTools(
             val w = state.metrics?.width ?: frame.width
             val h = state.metrics?.height ?: frame.height
             val jpeg = VirtualDisplayManager.screenshotJpeg() ?: return@Tool result(false, "虚拟屏截图失败")
-            val imageW = if (frame.width <= 900) frame.width else 900
-            val imageH = if (frame.width <= 900) frame.height else (frame.height * 900 / frame.width).coerceAtLeast(1)
+            val imageW = if (frame.width <= 1200) frame.width else 1200
+            val imageH = if (frame.width <= 1200) frame.height else (frame.height * 1200 / frame.width).coerceAtLeast(1)
             val base64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
             listOf(
                 UIMessagePart.Text(
@@ -203,6 +203,7 @@ class VirtualScreenTools(
             delay(70)
             VirtualDisplayManager.injectTouch(x, y, MotionEvent.ACTION_MOVE, downTime = down)
             val b = VirtualDisplayManager.injectTouch(x, y, MotionEvent.ACTION_UP, downTime = down)
+            VirtualDisplayManager.pulseHighQuality()
             result(a && b, if (a && b) "已点击虚拟屏 ($x, $y)" else "虚拟屏点击注入失败")
         },
     )
@@ -232,6 +233,7 @@ class VirtualScreenTools(
             val a = VirtualDisplayManager.injectTouch(x, y, MotionEvent.ACTION_DOWN, downTime = down)
             delay(hold.toLong())
             val b = VirtualDisplayManager.injectTouch(x, y, MotionEvent.ACTION_UP, downTime = down)
+            VirtualDisplayManager.pulseHighQuality()
             result(a && b, if (a && b) "已长按虚拟屏 ($x, $y) ${hold}ms" else "虚拟屏长按注入失败")
         },
     )
@@ -263,6 +265,7 @@ class VirtualScreenTools(
             pointerAt(x1, y1, "拖动")
             val ok = withContext(Dispatchers.IO) { VirtualDisplayManager.swipe(x1, y1, x2, y2, duration.toLong()) }
             pointerAt(x2, y2, "拖动")
+            VirtualDisplayManager.pulseHighQuality()
             result(ok, if (ok) "已在虚拟屏滑动 ($x1,$y1) → ($x2,$y2)" else "虚拟屏滑动注入失败")
         },
     )
@@ -287,6 +290,7 @@ class VirtualScreenTools(
             val escaped = text.replace(" ", "%s").replace("'", "'\\''")
             val command = "input -d $id text '$escaped'"
             val exec = withContext(Dispatchers.IO) { ShizukuSupport.exec(command, 15_000) }
+            VirtualDisplayManager.pulseHighQuality()
             result(exec.ok, if (exec.ok) "已向虚拟屏输入文本" else (exec.error ?: exec.stderr.ifBlank { "input failed" }), mapOf("exit" to exec.exitCode))
         },
     )
@@ -310,6 +314,7 @@ class VirtualScreenTools(
             val id = VirtualDisplayManager.state.value.displayId
             val token = if (key.all { it.isDigit() }) key else key
             val exec = withContext(Dispatchers.IO) { ShizukuSupport.exec("input -d $id keyevent $token", 10_000) }
+            VirtualDisplayManager.pulseHighQuality()
             result(exec.ok, if (exec.ok) "已发送按键 $key 到虚拟屏" else (exec.error ?: exec.stderr.ifBlank { "keyevent failed" }))
         },
     )

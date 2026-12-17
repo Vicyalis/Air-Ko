@@ -301,22 +301,10 @@ class ChatService(
         block: suspend () -> Unit,
     ): Job {
         if (!keepAliveInBackground) return appScope.launch(start = CoroutineStart.LAZY) { block() }
-
-        return appScope.launch(start = CoroutineStart.LAZY) {
-            val generationId = Uuid.random()
-            val foregroundStarted = ChatGenerationForegroundService.acquire(
-                context = context,
-                generationId = generationId,
-                conversationId = conversationId,
-            )
-            try {
-                block()
-            } finally {
-                if (foregroundStarted) {
-                    ChatGenerationForegroundService.release(context, generationId)
-                }
-            }
-        }
+        // 前台服务与唯一一条 Live Update 通知统一由 AgentControlService（2011）承担：
+        // markRunStarted 启动它，markRunFinished 后自停。旧的 2002 ChatGenerationForegroundService
+        // 不再启动，避免同一包两条 PROMOTED_ONGOING 抢胶囊/叠卡（类保留以兼容旧升级流程）。
+        return appScope.launch(start = CoroutineStart.LAZY) { block() }
     }
 
     // ---- 初始化对话 ----

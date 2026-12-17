@@ -60,6 +60,9 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
+import me.rerere.hugeicons.stroke.PictureInPictureOn
+import me.rerere.hugeicons.stroke.Video01
+import me.rerere.hugeicons.stroke.Voice
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -80,7 +83,6 @@ import me.rerere.rikkahub.ui.components.ai.completion.buildMentionCompletionProv
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.agent.AgentPowerEffect
 import me.rerere.rikkahub.ui.components.agent.AgentTopBarStatus
-import me.rerere.rikkahub.ui.components.agent.AgentHomePanel
 import me.rerere.rikkahub.ui.pages.call.RealtimeCallActivity
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
@@ -96,6 +98,8 @@ import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.utils.base64Decode
 import me.rerere.rikkahub.utils.navigateToChatPage
+import me.rerere.rikkahub.virtualscreen.VirtualDisplayManager
+import me.rerere.rikkahub.virtualscreen.VirtualDisplayPhase
 import me.rerere.workspace.WorkspaceDesktop
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -262,7 +266,6 @@ private fun ChatPageContent(
     onClearAllErrors: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     // 引用/追问后把焦点送回输入框，用户可以立刻接着打字
     val inputFocusRequester = remember { FocusRequester() }
     val toaster = LocalToaster.current
@@ -373,14 +376,6 @@ private fun ChatPageContent(
             },
             bottomBar = {
                 Column {
-                    // 首页 Agent 入口（第 1/9/10/18/19/23 条）：虚拟屏、语音/视频通话、实验开关；
-                    // 虚拟屏在后台运行时在这里持续显示，返回主屏也能一键查看/停止。
-                    AgentHomePanel(
-                        onOpenVirtualScreen = { navController.navigate(Screen.VirtualScreen) },
-                        onStartVoiceCall = { RealtimeCallActivity.start(context, conversation.id, video = false) },
-                        onStartVideoCall = { RealtimeCallActivity.start(context, conversation.id, video = true) },
-                        onOpenAgentLab = { navController.navigate(Screen.AgentLab) },
-                    )
                     val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
                     val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                     ChatInput(
@@ -634,6 +629,8 @@ private fun TopBar(
 ) {
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val virtualDisplayState by VirtualDisplayManager.state.collectAsStateWithLifecycle()
     // 未绑定工作区时点终端按钮给出明确提示, 而不是静默无反应
     var showUnboundTerminalDialog by remember { mutableStateOf(false) }
     // 对话绑定的工作区: 桌面按钮只在它配了桌面方案时出现 (和终端按钮同一个来源)
@@ -694,13 +691,38 @@ private fun TopBar(
             }
         },
         actions = {
-            AgentTopBarStatus(onClick = { navController.navigate(Screen.AgentLab) })
+            // 子智能体运行中显示计数；点击进入 Harness 的子智能体设置（原 Agent 实验室已按内容分发）
+            AgentTopBarStatus(onClick = { navController.navigate(Screen.Harness) })
             // 设备控制三色灯: 开关在设置里（默认开），点开是状态卡
             if (settings.deviceControlShowIndicator) {
                 DeviceControlStatusDot(
                     level = deviceControlStatus.level,
                     onClick = { showDeviceControlSheet = true },
                 )
+            }
+            // 虚拟屏 / 语音通话 / 视频通话：由输入框上方文字入口移到顶栏的纯图标入口，
+            // 固定在红绿灯与终端之间，不占文字宽度。
+            IconButton(onClick = { navController.navigate(Screen.VirtualScreen) }) {
+                Icon(
+                    imageVector = HugeIcons.PictureInPictureOn,
+                    contentDescription = "虚拟屏",
+                    // 虚拟屏在后台运行时用 primary 着色，提示仍在运行
+                    tint = if (virtualDisplayState.phase == VirtualDisplayPhase.RUNNING) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        LocalContentColor.current
+                    },
+                )
+            }
+            IconButton(onClick = {
+                RealtimeCallActivity.start(context, conversation.id, video = false)
+            }) {
+                Icon(HugeIcons.Voice, "语音通话")
+            }
+            IconButton(onClick = {
+                RealtimeCallActivity.start(context, conversation.id, video = true)
+            }) {
+                Icon(HugeIcons.Video01, "视频通话")
             }
 
             // 直达这个对话绑定的工作区终端 —— 也就是 AI 正在用的那个工作区

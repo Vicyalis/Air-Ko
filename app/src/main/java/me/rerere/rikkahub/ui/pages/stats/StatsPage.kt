@@ -4,6 +4,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ChartColumn
 import me.rerere.hugeicons.stroke.Cpu
 import me.rerere.hugeicons.stroke.Message01
+import me.rerere.hugeicons.stroke.ReceiptText
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Tag01
 import me.rerere.hugeicons.stroke.Zap
@@ -54,6 +55,8 @@ import me.rerere.rikkahub.data.model.Money
 import me.rerere.rikkahub.data.model.formatCosts
 import me.rerere.rikkahub.data.model.formatMoney
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -114,6 +117,18 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         stats = stats,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
+                }
+                item {
+                    CardGroup(modifier = Modifier.padding(horizontal = 8.dp)) {
+                        item(
+                            onClick = { navController.navigate(Screen.UsageLedger) },
+                            headlineContent = { Text("用量账本") },
+                            supportingContent = {
+                                Text("逐请求记账：主循环 / 重试 / 标题 / 记忆 / 压缩 / 主动 / 子智能体")
+                            },
+                            leadingContent = { CardGroupIcon(HugeIcons.ReceiptText) },
+                        )
+                    }
                 }
             }
         }

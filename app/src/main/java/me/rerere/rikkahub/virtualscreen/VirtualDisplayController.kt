@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.Surface
@@ -17,11 +18,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.rikkahub.BuildConfig
@@ -55,10 +59,11 @@ class VirtualDisplayController(private val context: Context) {
     private var connection: ServiceConnection? = null
     private var args: Shizuku.UserServiceArgs? = null
     private var clientToken: Binder? = null
+    private val prepareMutex = Mutex()
 
     val isConnected: Boolean get() = service?.asBinder()?.isBinderAlive == true
 
-    suspend fun prepare(): VirtualDisplayPrepare {
+    suspend fun prepare(): VirtualDisplayPrepare = prepareMutex.withLock {
         if (isConnected) return VirtualDisplayPrepare.READY
         val info = ShizukuSupport.info()
         when (info.state) {
@@ -71,7 +76,7 @@ class VirtualDisplayController(private val context: Context) {
         }
         val sock = bindService() ?: return VirtualDisplayPrepare.FAILED
         service = sock
-        return VirtualDisplayPrepare.READY
+        VirtualDisplayPrepare.READY
     }
 
     private suspend fun bindService(): IShizukuVirtualDisplayService? {
@@ -212,6 +217,9 @@ enum class VirtualDisplayPhase { IDLE, PREPARING, STARTING, RUNNING, ERROR }
  */
 object VirtualDisplayManager {
     private const val TAG = "AirKoVirtualDisplay"
+    // 平板 3392×2400 直接作为虚拟屏渲染代价过高（32MB/帧 copy+scale）。按同宽高比缩到宽 1600、
+    // dpi 同比例缩放，dp 逻辑尺寸不变（1292dp×914dp），但帧数据量降到约 1/4，触控与预览明显更快。
+    private const val MAX_VIRTUAL_WIDTH = 1600
 
     private val _state = MutableStateFlow(VirtualDisplayState())
     val state: StateFlow<VirtualDisplayState> = _state.asStateFlow()
@@ -225,6 +233,8 @@ object VirtualDisplayManager {
     private var frameSource: VirtualDisplayFrames? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var frameJob: Job? = null
+    private var qualityJob: Job? = null
+    private var previewActive: Boolean = false
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -247,12 +257,63 @@ object VirtualDisplayManager {
             width = point.x
             height = point.y
         }
-        val dpi = context.resources.configuration.densityDpi
-        return VirtualDisplayMetrics(width = width.coerceAtLeast(320), height = height.coerceAtLeast(320), dpi = dpi)
+        val rawDpi = context.resources.configuration.densityDpi
+        val safeWidth = width.coerceAtLeast(320)
+        val safeHeight = height.coerceAtLeast(320)
+        return if (safeWidth > MAX_VIRTUAL_WIDTH) {
+            val scale = MAX_VIRTUAL_WIDTH.toFloat() / safeWidth
+            VirtualDisplayMetrics(
+                width = MAX_VIRTUAL_WIDTH,
+                height = (safeHeight * scale).toInt().coerceAtLeast(320),
+                dpi = (rawDpi * scale).toInt().coerceAtLeast(120),
+            )
+        } else {
+            VirtualDisplayMetrics(width = safeWidth, height = safeHeight, dpi = rawDpi)
+        }
+    }
+
+    /**
+     * 打开选择器时预先绑定 Shizuku UserService，把冷启动的 1s 左右等待提前到用户挑应用时；
+     * 不创建虚拟屏、不启动任何应用，失败静默（openApp 会再走完整流程并报可读错误）。
+     */
+    fun prewarm(context: Context) {
+        appContext = context.applicationContext
+        if (controller?.isConnected == true) return
+        scope.launch {
+            runCatching {
+                val t0 = SystemClock.elapsedRealtime()
+                val ctrl = controller ?: VirtualDisplayController(context.applicationContext).also { controller = it }
+                val result = ctrl.prepare()
+                Log.i(TAG, "prewarm prepare=$result in ${SystemClock.elapsedRealtime() - t0}ms")
+            }
+        }
+    }
+
+    /** 预览页在前台时用 30fps；离开预览后回到低功耗 12.5fps，不影响后台 AI 操作。 */
+    fun setPreviewActive(active: Boolean) {
+        previewActive = active
+        if (active) {
+            frameSource?.setHighQuality(true)
+        } else {
+            qualityJob?.cancel()
+            qualityJob = null
+            frameSource?.setHighQuality(false)
+        }
+    }
+
+    /** 工具点击/截图后短暂升到高帧率，让画面尽快刷新、AI 截图拿到最新帧。 */
+    fun pulseHighQuality(durationMs: Long = 1600L) {
+        frameSource?.setHighQuality(true)
+        qualityJob?.cancel()
+        qualityJob = scope.launch {
+            delay(durationMs)
+            if (!previewActive) frameSource?.setHighQuality(false)
+        }
     }
 
     suspend fun openApp(packageName: String, appLabel: String? = null, metrics: VirtualDisplayMetrics? = null): Result<Unit> {
         val context = requireContext()
+        val startedAt = SystemClock.elapsedRealtime()
         val current = _state.value
         if (current.phase == VirtualDisplayPhase.RUNNING) {
             val id = current.displayId
@@ -260,6 +321,7 @@ object VirtualDisplayManager {
                 return when (val result = controller?.startApp(id, packageName)) {
                     is StartVirtualAppResult.Ok -> {
                         _state.value = current.copy(packageName = packageName, appLabel = appLabel)
+                        pulseHighQuality(2000)
                         Result.success(Unit)
                     }
                     is StartVirtualAppResult.InUseOnMain -> Result.failure(IllegalStateException("该应用正显示在主屏，已取消把它拉到虚拟屏"))
@@ -277,15 +339,20 @@ object VirtualDisplayManager {
         val effectiveMetrics = metrics ?: defaultMetrics(context)
         val ctrl = controller ?: VirtualDisplayController(context).also { controller = it }
         return try {
+            val tPrepare0 = SystemClock.elapsedRealtime()
             when (ctrl.prepare()) {
                 VirtualDisplayPrepare.NO_SHIZUKU -> throw IllegalStateException("虚拟屏需要 Shizuku 或 Sui 正在运行并已授权")
                 VirtualDisplayPrepare.PERMISSION_NEEDED -> throw IllegalStateException("需要 Shizuku 授权：请在弹窗中允许后重试")
                 VirtualDisplayPrepare.FAILED -> throw IllegalStateException("无法连接 Shizuku 虚拟屏服务")
                 VirtualDisplayPrepare.READY -> Unit
             }
+            val prepareMs = SystemClock.elapsedRealtime() - tPrepare0
+            val tCreate0 = SystemClock.elapsedRealtime()
             val source = VirtualDisplayFrames.open(ctrl, effectiveMetrics.width, effectiveMetrics.height, effectiveMetrics.dpi)
                 ?: throw IllegalStateException("系统拒绝创建虚拟屏（可能不支持此机型或已被其他虚拟屏占用）")
+            val createMs = SystemClock.elapsedRealtime() - tCreate0
             frameSource = source
+            source.setHighQuality(previewActive)
             frameJob?.cancel()
             frameJob = scope.launch {
                 source.frames.collect { bitmap -> _frames.value = bitmap }
@@ -299,9 +366,15 @@ object VirtualDisplayManager {
             )
             when (val start = ctrl.startApp(source.displayId, packageName)) {
                 is StartVirtualAppResult.Ok -> {
+                    Log.i(
+                        TAG,
+                        "openApp ok: prepare=${prepareMs}ms create=${createMs}ms total=${SystemClock.elapsedRealtime() - startedAt}ms " +
+                            "size=${effectiveMetrics.width}x${effectiveMetrics.height}@${effectiveMetrics.dpi}dpi"
+                    )
                     _state.value = _state.value.copy(phase = VirtualDisplayPhase.RUNNING)
                     AgentControlHub.setVirtualScreenActive(true)
                     appContext?.let { AgentControlService.start(it) }
+                    pulseHighQuality(2000)
                     Result.success(Unit)
                 }
                 is StartVirtualAppResult.InUseOnMain -> throw IllegalStateException("该应用正显示在主屏；请先切到主屏桌面或换一个应用，虚拟屏不会把正在看的应用拉走")
@@ -316,6 +389,8 @@ object VirtualDisplayManager {
     }
 
     private suspend fun failAndCleanup(message: String) {
+        qualityJob?.cancel()
+        qualityJob = null
         val ctrl = controller
         val source = frameSource
         frameSource = null
@@ -333,6 +408,8 @@ object VirtualDisplayManager {
     }
 
     suspend fun stop() {
+        qualityJob?.cancel()
+        qualityJob = null
         val ctrl = controller
         val source = frameSource
         val id = _state.value.displayId
@@ -399,7 +476,7 @@ object VirtualDisplayManager {
     /** Latest preview frame. For AI screenshots, callers should use [screenshotJpeg] which resizes. */
     fun latestFrame(): Bitmap? = _frames.value ?: frameSource?.latestFrame()
 
-    fun screenshotJpeg(maxWidth: Int = 900, quality: Int = 85): ByteArray? {
+    fun screenshotJpeg(maxWidth: Int = 1200, quality: Int = 88): ByteArray? {
         val bitmap = latestFrame() ?: return null
         val target = if (bitmap.width <= maxWidth) bitmap else Bitmap.createScaledBitmap(
             bitmap,

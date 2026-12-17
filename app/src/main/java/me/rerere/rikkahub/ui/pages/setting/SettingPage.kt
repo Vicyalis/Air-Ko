@@ -184,12 +184,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.harness_page_title)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.AgentLab) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("虚拟屏、灵动岛、主动助手、熄屏后台、子智能体、用量账本、字体语言与 DSH 兼容") },
-                        headlineContent = { Text("Agent 实验室") },
-                    )
-                    item(
                         onClick = { navController.navigate(Screen.Prompts) },
                         leadingContent = { CardGroupIcon(HugeIcons.Book03, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.extensions_page_prompts_desc)) },

@@ -11,10 +11,10 @@ import kotlinx.coroutines.flow.update
 /**
  * A process-wide, UI-agnostic view of what Air-Ko's agent is doing right now.
  *
- * It feeds the home banner, the ongoing notification and the system overlay capsule ("island"),
- * and is the single place the "force stop" button calls into. It intentionally holds no Context
- * and no active coroutine: ChatService / the virtual-screen manager feed it, while the overlay
- * service/notification just observe.
+ * It feeds the system Live Update notification (ColorOS 流体云 / Android 16+), the top-bar
+ * status, and the single place the "force stop" button calls into. It intentionally holds no
+ * Context and no active coroutine: ChatService / the virtual-screen manager feed it, while
+ * AgentControlService just observes and renders the notification (plus the main-screen pointer).
  */
 object AgentControlHub {
     data class State(
@@ -35,6 +35,12 @@ object AgentControlHub {
         val microphoneActive: Boolean = false,
         val deviceControlActive: Boolean = false,
         val proposalPending: Boolean = false,
+        /** 由 ChatNotificationManager 从流式消息提取的胶囊短文本（工具 / 思考中 / 写回复 等）。 */
+        val progressChip: String? = null,
+        /** 通知 subText / 胶囊展开卡的状态行，如 "正在运行工具：eval_javascript"。 */
+        val progressTitle: String? = null,
+        /** 通知正文的实时摘要（工具入参 / 思考尾部 / 回复尾部）。 */
+        val progressDetail: String? = null,
         val updatedAt: Long = 0L,
     ) {
         val sensitiveCapabilities: Set<String>
@@ -71,16 +77,27 @@ object AgentControlHub {
                 activeRunLabel = label,
                 runActive = true,
                 waitingApproval = false,
+                progressChip = null,
+                progressTitle = null,
+                progressDetail = null,
             ) else it.copy(
                 runActive = false,
                 waitingApproval = false,
                 activeRunLabel = null,
                 activeConversationId = if (it.activeConversationId == conversationId) null else it.activeConversationId,
+                progressChip = null,
+                progressTitle = null,
+                progressDetail = null,
             )
         }
     }
 
     fun setWaitingApproval(waiting: Boolean) = update { it.copy(waitingApproval = waiting) }
+
+    /** 流式阶段摘要，只用于 Live Update 卡片；AgentControlService 以约 1s 节流后的值渲染。 */
+    fun setRunProgress(chip: String?, title: String?, detail: String?) = update {
+        it.copy(progressChip = chip, progressTitle = title, progressDetail = detail)
+    }
 
     fun setSubagentCounts(active: Int, background: Int) = update {
         it.copy(activeSubagents = active.coerceAtLeast(0), backgroundSubagents = background.coerceAtLeast(0))

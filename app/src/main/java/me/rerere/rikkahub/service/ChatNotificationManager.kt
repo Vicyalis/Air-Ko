@@ -19,6 +19,7 @@ import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.agentcontrol.AgentControlHub
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -69,20 +70,20 @@ class ChatNotificationManager(
     }
 
     private fun handleGenerationUpdate(event: AppEvent.ChatGenerationUpdate) {
-        if (isForeground.value) return
-        val displaySetting = settingsStore.settingsFlow.value.displaySetting
-        if (!displaySetting.enableNotificationOnMessageGeneration) return
-        if (!displaySetting.enableLiveUpdateNotification) return
-
+        // 单一岛位：聊天生成的 Live Update 统一由 AgentControlService 的 2011 通知呈现
+        // （它同时带「虚拟屏」「强制打断」操作与虚拟屏/通话/敏感权限状态）。这里只把流式内容
+        // 提取成阶段摘要喂给 AgentControlHub，不再另发 2002，避免同一包两条 PROMOTED_ONGOING
+        // 互相抢胶囊/叠成两张卡。设置中的「生成时实时更新」仍由 AgentControlService 开关状态隐式覆盖。
         val now = SystemClock.elapsedRealtime()
         val lastSentAt = liveUpdateLastSentAt[event.conversationId]
         if (lastSentAt != null && now - lastSentAt < LIVE_UPDATE_NOTIFICATION_THROTTLE_MS) return
         liveUpdateLastSentAt[event.conversationId] = now
-
-        sendLiveUpdateNotification(event.conversationId, event.lastMessage, event.senderName)
+        val (chip, status, content) = determineNotificationContent(event.lastMessage.parts)
+        AgentControlHub.setRunProgress(chip, status, content)
     }
 
     private fun handleGenerationEnded(event: AppEvent.ChatGenerationEnded) {
+        AgentControlHub.setRunProgress(null, null, null)
         cancelLiveUpdateNotification(event.conversationId)
 
         val contentPreview = event.contentPreview ?: return
@@ -180,7 +181,7 @@ class ChatNotificationManager(
 
     private fun cancelLiveUpdateNotification(conversationId: Uuid) {
         liveUpdateLastSentAt.remove(conversationId)
-        // 前台服务持有通知时系统会保留它；启动失败时则清理普通 ongoing 通知。
+        // 清理旧版本 ChatGenerationForegroundService（2002）可能遗留的 Live Update 通知。
         context.cancelNotification(ChatGenerationForegroundService.NOTIFICATION_ID)
     }
 

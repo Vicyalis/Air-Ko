@@ -8,8 +8,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,6 +93,8 @@ fun VirtualScreenPage() {
 
     LaunchedEffect(Unit) {
         VirtualDisplayManager.init(context)
+        // 提前绑定 Shizuku UserService；用户挑应用时冷启动已基本完成。
+        VirtualDisplayManager.prewarm(context)
         apps = withContext(Dispatchers.IO) { loadLaunchableApps(context) }
         if (state.phase == VirtualDisplayPhase.IDLE) showPicker = true
     }
@@ -98,9 +102,13 @@ fun VirtualScreenPage() {
         if (state.phase == VirtualDisplayPhase.RUNNING) showPicker = false
         if (state.phase == VirtualDisplayPhase.ERROR) error = state.error
     }
-    // Avoid keeping a stale system pointer after leaving the preview.
+    // 预览页在前台时用高帧率；离开后回到低功耗，不耽误后台 AI 操作。离开时隐藏主屏悬浮指针。
     DisposableEffect(Unit) {
-        onDispose { if (state.phase != VirtualDisplayPhase.RUNNING) AgentPointer.hide() }
+        VirtualDisplayManager.setPreviewActive(true)
+        onDispose {
+            VirtualDisplayManager.setPreviewActive(false)
+            AgentPointer.hide()
+        }
     }
 
     Scaffold(
@@ -165,8 +173,6 @@ fun VirtualScreenPage() {
                     val viewW = constraints.maxWidth
                     val viewH = constraints.maxHeight
                     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-                    var currentPos by remember { mutableStateOf(Offset.Zero) }
-                    var dragDownTime by remember { mutableStateOf(0L) }
 
                     fun map(pos: Offset): Offset? {
                         val m = VirtualDisplayManager.mapPreviewTouch(bitmap.width, bitmap.height, viewSize.width, viewSize.height, pos.x, pos.y) ?: return null
@@ -177,42 +183,45 @@ fun VirtualScreenPage() {
                     }
 
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                         contentDescription = "虚拟屏实时画面",
                         contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxSize()
                             .onSizeChanged { viewSize = it }
                             .pointerInput(bitmap, state.displayId) {
-                                detectTapGestures { pos ->
-                                    val p = map(pos) ?: return@detectTapGestures
-                                    val now = System.nanoTime() / 1_000_000
-                                    injectAt(p, MotionEvent.ACTION_DOWN, now)
-                                    injectAt(p, MotionEvent.ACTION_MOVE, now)
-                                    injectAt(p, MotionEvent.ACTION_UP, now)
+                                // 直接把每个指针事件转发到虚拟屏：DOWN 在按下瞬间转发（不等点击识别/
+                                // 滑动阈值），MOVE 实时转发，UP 立即结束——这是直接触摸跟手的关键。
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val downPos = map(down.position) ?: return@awaitEachGesture
+                                    val downTime = System.nanoTime() / 1_000_000
+                                    var lastPos = downPos
+                                    injectAt(downPos, MotionEvent.ACTION_DOWN, downTime)
+                                    down.consume()
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            val current = map(change.position)
+                                            if (change.pressed) {
+                                                if (current != null) {
+                                                    lastPos = current
+                                                    injectAt(current, MotionEvent.ACTION_MOVE, downTime)
+                                                }
+                                                change.consume()
+                                            } else {
+                                                injectAt(current ?: lastPos, MotionEvent.ACTION_UP, downTime)
+                                                change.consume()
+                                                break
+                                            }
+                                        }
+                                    } catch (e: CancellationException) {
+                                        injectAt(lastPos, MotionEvent.ACTION_CANCEL, downTime)
+                                        throw e
+                                    }
                                 }
-                            }
-                            .pointerInput(bitmap, state.displayId) {
-                                detectDragGestures(
-                                    onDragStart = { pos ->
-                                        val p = map(pos) ?: return@detectDragGestures
-                                        dragDownTime = System.nanoTime() / 1_000_000
-                                        currentPos = p
-                                        injectAt(p, MotionEvent.ACTION_DOWN, dragDownTime)
-                                    },
-                                    onDrag = { change, _ ->
-                                        val p = map(change.position) ?: return@detectDragGestures
-                                        currentPos = p
-                                        injectAt(p, MotionEvent.ACTION_MOVE, dragDownTime)
-                                        change.consume()
-                                    },
-                                    onDragEnd = {
-                                        injectAt(currentPos, MotionEvent.ACTION_UP, dragDownTime)
-                                    },
-                                    onDragCancel = {
-                                        injectAt(currentPos, MotionEvent.ACTION_CANCEL, dragDownTime)
-                                    },
-                                )
                             },
                     )
 
@@ -230,19 +239,6 @@ fun VirtualScreenPage() {
                         }
                     }
 
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(999.dp)) {
-                            Text(
-                                text = "可直接触摸操作，不会打断 AI；返回后虚拟屏继续在后台运行",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
                 }
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

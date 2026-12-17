@@ -2019,7 +2019,7 @@
   <string name="setting_page_desktop_fullscreen_default">Open desktop in fullscreen</string>
   <string name="setting_page_desktop_fullscreen_default_desc">Hide the app bar and system bars when the workspace desktop opens; exit fullscreen from the top-left button.</string>
   <string name="harness_page_title">Harness</string>
-  <string name="harness_page_desc">Tune the agent loop: tool steps, tool output size, network retries</string>
+  <string name="harness_page_desc">Tune the agent loop: tool output size, network retries, subagents and vector memory</string>
   <string name="harness_custom_title">Custom Harness</string>
   <string name="harness_custom_desc">Use custom limits instead of built-in defaults. Advanced users only.</string>
   <string name="harness_max_steps">Max tool steps</string>

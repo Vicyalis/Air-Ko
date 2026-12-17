@@ -2021,7 +2021,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_page_desktop_fullscreen_default">桌面默认全屏</string>
   <string name="setting_page_desktop_fullscreen_default_desc">打开工作区桌面时隐藏顶栏与系统栏；仍可用左上角按钮退出全屏。</string>
   <string name="harness_page_title">Harness</string>
-  <string name="harness_page_desc">调整 Agent 循环：工具步数、工具输出上限、网络重试</string>
+  <string name="harness_page_desc">调整 Agent 循环：工具输出上限、网络重试、子智能体与向量记忆</string>
   <string name="harness_custom_title">自定义 Harness</string>
   <string name="harness_custom_desc">使用自定义参数覆盖内置默认值。仅供高级用户使用。</string>
   <string name="harness_max_steps">最大工具步数</string>

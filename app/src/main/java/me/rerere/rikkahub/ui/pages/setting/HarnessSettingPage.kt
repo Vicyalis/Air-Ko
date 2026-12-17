@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -17,12 +19,17 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.UserMultiple
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.HarnessSetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.pages.setting.components.NumberStepper
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -135,6 +142,51 @@ fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
                             )
                         }
                     }
+                }
+            }
+
+            // 子智能体与向量记忆始终可改：它们直接读 settings.harness.*，不依赖上面的自定义 Harness 开关。
+            // （原「Agent 实验室」按内容分发到这里，不再有单独的实验室页面。）
+            item {
+                CardGroup(title = { Text("子智能体") }) {
+                    formItem(
+                        headlineContent = { Text("派生子智能体") },
+                        supportingContent = {
+                            Text("AI 可以用 subagent_spawn 把独立任务交给子智能体，子智能体拥有同样的工具，但未经用户批准的操作只能返回拒绝；后台子智能体可用 subagent_result 取回结果。顶栏会显示运行数。")
+                        },
+                        leadingContent = { CardGroupIcon(HugeIcons.UserMultiple) },
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            NumberStepper("最大深度", harness.subagentMaxDepth, 0..8) { v ->
+                                update { it.copy(subagentMaxDepth = v) }
+                            }
+                            NumberStepper("同时活跃", harness.subagentMaxActive, 0..32) { v ->
+                                update { it.copy(subagentMaxActive = v) }
+                            }
+                        }
+                        Text(
+                            text = "默认 1 层 / 8 个，与 DSH 默认一致；0 表示禁止。运行中可在对话顶栏看到“子智能体 x · 后台 y”。这两项始终生效，不依赖上方的自定义 Harness 开关。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item {
+                CardGroup(title = { Text("向量记忆（实验）") }) {
+                    switchItem(
+                        checked = harness.vectorMemoryEnabled,
+                        onCheckedChange = { v -> update { it.copy(vectorMemoryEnabled = v) } },
+                        headlineContent = { Text("启用本地向量记忆检索") },
+                        supportingContent = {
+                            Text("用本地特征哈希向量（非远程 embedding、非语义模型）按当前用户消息给相关记忆片段加分，并把最相关的 4 条附在完整记忆之后。实验性质，可能不准确。")
+                        },
+                        leadingContent = { CardGroupIcon(HugeIcons.Brain02) },
+                    )
                 }
             }
         }

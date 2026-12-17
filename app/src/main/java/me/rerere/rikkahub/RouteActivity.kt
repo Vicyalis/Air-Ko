@@ -99,7 +99,6 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.backup.components.TerminalRestoreOverlay
-import me.rerere.rikkahub.ui.pages.agent.AgentLabPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
 import me.rerere.rikkahub.ui.pages.dsh.DshCompatPage
 import me.rerere.rikkahub.ui.pages.font.FontLanguagePage
@@ -129,6 +128,8 @@ import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
+import me.rerere.rikkahub.ui.pages.setting.ProactiveSettingsPage
+import me.rerere.rikkahub.ui.pages.setting.VirtualScreenSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesGeneralPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNetworkPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesUIPage
@@ -527,6 +528,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingPreferencesNotificationPage()
                             }
 
+                            entry<Screen.ProactiveSettings> {
+                                ProactiveSettingsPage()
+                            }
+
                             entry<Screen.SettingPreferencesGeneral> {
                                 SettingPreferencesGeneralPage()
                             }
@@ -595,6 +600,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingDeviceControl> {
                                 SettingDeviceControlPage()
+                            }
+
+                            entry<Screen.VirtualScreenSettings> {
+                                VirtualScreenSettingsPage()
                             }
 
                             entry<Screen.SettingDeviceControlAudit> {
@@ -679,16 +688,6 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.VirtualScreen> {
                                 VirtualScreenPage()
-                            }
-
-                            entry<Screen.AgentLab> {
-                                val navController = LocalNavController.current
-                                AgentLabPage(
-                                    onOpenVirtualScreen = { navController.navigate(Screen.VirtualScreen) },
-                                    onOpenUsage = { navController.navigate(Screen.UsageLedger) },
-                                    onOpenFonts = { navController.navigate(Screen.FontLanguage) },
-                                    onOpenDshCompat = { navController.navigate(Screen.DshCompat) },
-                                )
                             }
 
                             entry<Screen.UsageLedger> {
@@ -835,6 +834,10 @@ sealed interface Screen : NavKey {
     @Serializable
     data object SettingPreferencesNotification : Screen
 
+    /** 主动助手设置（原 Agent 实验室的主动提问/提醒部分，入口在通知偏好页） */
+    @Serializable
+    data object ProactiveSettings : Screen
+
     @Serializable
     data object SettingPreferencesGeneral : Screen
 
@@ -889,16 +892,16 @@ sealed interface Screen : NavKey {
     @Serializable
     data object SettingDeviceControl : Screen
 
+    /** 虚拟屏与悬浮控制（原 Agent 实验室的虚拟屏/鼠标指针悬浮层/敏感权限/熄屏后台部分） */
+    @Serializable
+    data object VirtualScreenSettings : Screen
+
     @Serializable
     data object SettingDeviceControlAudit : Screen
 
     /** 后台 Shizuku 虚拟屏与预览/直接触摸控制 */
     @Serializable
     data object VirtualScreen : Screen
-
-    /** 虚拟屏/灵动岛/主动助手/熄屏后台/子智能体/用量等开关入口 */
-    @Serializable
-    data object AgentLab : Screen
 
     @Serializable
     data object UsageLedger : Screen

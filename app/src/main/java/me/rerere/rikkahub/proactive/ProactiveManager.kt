@@ -43,13 +43,14 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
-import me.rerere.rikkahub.agentcontrol.AgentControlHub
-import me.rerere.rikkahub.agentcontrol.AgentControlService
 import me.rerere.rikkahub.data.ai.subagent.SubagentRegistry
 import me.rerere.rikkahub.data.datastore.ProactiveSetting
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -57,7 +58,6 @@ import me.rerere.rikkahub.device.DeviceControlState
 import me.rerere.rikkahub.device.deviceSnapshotUi
 import me.rerere.rikkahub.device.formatForModel
 import me.rerere.rikkahub.service.ChatService
-import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.usage.UsageLedger
 import java.time.Instant
 import kotlin.time.Clock
@@ -298,7 +298,7 @@ object ProactiveEngine {
             val decision = ProactiveSettingsCheck.parseDecision(raw) ?: return@withLock ProactiveCheckResult.NO_ACTION
             if (!decision.act || decision.message.isNullOrBlank()) return@withLock ProactiveCheckResult.NO_ACTION
             val message = decision.message.trim().take(500)
-            deliver(context, setting, message, chatService, conversationRepo, force)
+            deliver(context, settings, message, chatService, conversationRepo, force)
             synchronized(this) {
                 deliveredInLastHour.addLast(now)
                 lastDeliveredAt = now
@@ -309,38 +309,67 @@ object ProactiveEngine {
         }
     }
 
+    /**
+     * 每条主动消息都**新建一个对话**并把它作为助手消息写入，然后通知直接带这个新对话 id。
+     * 不再读取/猜测 lastConversationId、不再追加旧对话——旧实现点开通知有时找不到会话正是
+     * 因为 lastConversationId 可能是尚未落库的新聊天或已被删除的会话。
+     */
     suspend fun deliver(
         context: Context,
-        setting: ProactiveSetting,
+        settings: Settings,
         message: String,
         chatService: ChatService,
         conversationRepo: ConversationRepository,
         force: Boolean,
-    ) {
-        val conversationId = context.readStringPreference("lastConversationId")?.let { runCatching { Uuid.parse(it) }.getOrNull() }
-        var appended = false
-        if (setting.appendToConversation && conversationId != null) {
-            appended = runCatching {
-                val conv = conversationRepo.getConversationById(conversationId) ?: return@runCatching false
-                val node = UIMessage(
-                    role = MessageRole.ASSISTANT,
-                    parts = listOf(UIMessagePart.Text(message)),
-                ).toMessageNode()
-                val updated = conv.copy(
-                    messageNodes = conv.messageNodes + node,
-                    updateAt = Instant.now(),
-                )
-                chatService.saveConversation(conversationId, updated)
-                true
-            }.getOrElse { Log.w(TAG, "append proactive message failed", it); false }
+    ): Uuid? {
+        val assistant = runCatching { settings.getCurrentAssistant() }.getOrNull()
+        if (assistant == null) {
+            Log.w(TAG, "proactive deliver aborted: no current assistant")
+            return null
         }
-        ProactiveNotify.post(context, message, appended)
-        AgentControlHub.setProposalPending(true)
-        AgentControlService.start(context)
-        // Clear the "proposal pending" island badge after a while so it does not stick forever.
-        runCatching {
-            AgentControlService.start(context)
-        }
+        val now = Instant.now()
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val node = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text(message)),
+        ).toMessageNode()
+        val conversation = Conversation.ofId(
+            id = Uuid.random(),
+            assistantId = assistant.id,
+            messages = listOf(node),
+            newConversation = false,
+        ).copy(
+            title = "主动提醒 · $time",
+            createAt = now,
+            updateAt = now,
+        )
+        val saved = runCatching {
+            chatService.saveConversation(conversation.id, conversation)
+            true
+        }.onFailure { Log.w(TAG, "create proactive conversation failed", it) }
+            .getOrDefault(false)
+        val savedId = if (saved) conversation.id else null
+        // 先落库→再发通知；若保存失败则不带会话 id，点开只到首页，避免跳到不存在的对话。
+        ProactiveNotify.post(context, assistant, message, savedId, force)
+        return savedId
+    }
+
+    /** 设置页「发送测试提醒」：不调用模型，直接验证新对话 + 助手头像/名字通知 + 点开跳转。 */
+    suspend fun sendTestReminder(
+        context: Context,
+        settingsStore: SettingsStore,
+        chatService: ChatService,
+        conversationRepo: ConversationRepository,
+    ): Uuid? {
+        val settings = settingsStore.settingsFlow.value
+        return deliver(
+            context = context,
+            settings = settings,
+            message = "这是一条测试提醒：点开通知应打开一个全新的对话，并可以直接在这里回复我。",
+            chatService = chatService,
+            conversationRepo = conversationRepo,
+            force = true,
+        )
     }
 
     fun resetForTests() {
@@ -351,49 +380,9 @@ object ProactiveEngine {
     }
 }
 
-object ProactiveNotify {
-    const val CHANNEL_ID = "proactive_messages"
-    const val NOTIFICATION_ID = 2022
-
-    fun ensureChannel(context: Context) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Air-Ko 主动提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "AI 助手根据通知/屏幕上下文主动发出的提醒、建议或询问"
-                }
-            )
-        }
-    }
-
-    fun post(context: Context, message: String, appendedToConversation: Boolean) {
-        ensureChannel(context)
-        val open = Intent(context, RouteActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra("proactive_message", message)
-            context.readStringPreference("lastConversationId")?.let { putExtra("conversationId", it) }
-        }
-        val pi = PendingIntent.getActivity(context, 2022, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_airko)
-            .setContentTitle("Air-Ko 想和你聊聊")
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .addAction(0, "回复", pi)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message + if (appendedToConversation) "\n\n（已追加到最近对话，点开直接回复）" else "\n\n点开 Air-Ko 回复"))
-            .build()
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
-    }
-}
-
 class ProactiveService : Service() {
     companion object {
         private const val TAG = "AirKoProactive"
-        const val SERVICE_CHANNEL_ID = "proactive_service"
-        const val SERVICE_NOTIFICATION_ID = 2021
         private const val TICK_MS = 30_000L
 
         fun start(context: Context) {
@@ -421,19 +410,28 @@ class ProactiveService : Service() {
         providerManager = koin.get()
         chatService = koin.get()
         conversationRepo = koin.get()
-        ensureChannel()
-        val notification = NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_airko)
-            .setContentTitle("Air-Ko 主动助手运行中")
-            .setContentText("按设定间隔查看通知/屏幕上下文；只在需要时提醒你")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        val assistant = runCatching { settingsStore.settingsFlow.value.getCurrentAssistant() }.getOrNull()
+        // 前台服务通知也使用助手身份（名字/头像），不再显示成 "Air-Ko 主动助手运行中"。
+        val initial = assistant?.let { ProactiveNotify.buildServiceNotification(this, it, null) }
+            ?: buildFallbackServiceNotification()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notification, type)
+        ServiceCompat.startForeground(this, ProactiveNotify.SERVICE_NOTIFICATION_ID, initial, type)
         scope.launch {
+            var lastAssistantId: Uuid? = assistant?.id
             var lastLogAt = 0L
+            suspend fun refreshIdentity(a: Assistant) {
+                val avatar = AssistantAvatarLoader.load(this@ProactiveService, a)
+                runCatching {
+                    NotificationManagerCompat.from(this@ProactiveService).notify(
+                        ProactiveNotify.SERVICE_NOTIFICATION_ID,
+                        ProactiveNotify.buildServiceNotification(this@ProactiveService, a, avatar),
+                    )
+                }
+            }
+            if (assistant != null) {
+                runCatching { refreshIdentity(assistant) }
+                    .onFailure { Log.w(TAG, "refresh proactive service identity failed", it) }
+            }
             while (isActive) {
                 try {
                     val s = settingsStore.settingsFlow.value
@@ -441,15 +439,17 @@ class ProactiveService : Service() {
                         stopSelf()
                         break
                     }
+                    val assistantNow = runCatching { s.getCurrentAssistant() }.getOrNull()
+                    if (assistantNow != null && assistantNow.id != lastAssistantId) {
+                        lastAssistantId = assistantNow.id
+                        scope.launch {
+                            runCatching { refreshIdentity(assistantNow) }
+                                .onFailure { Log.w(TAG, "refresh proactive service identity failed", it) }
+                        }
+                    }
                     val result = ProactiveEngine.checkNow(this@ProactiveService, settingsStore, providerManager, chatService, conversationRepo)
                     if (result != ProactiveCheckResult.NOT_DUE && result != ProactiveCheckResult.DISABLED) {
                         Log.i(TAG, "proactive check: $result")
-                    }
-                    if (result == ProactiveCheckResult.ACTION) {
-                        scope.launch {
-                            delay(180_000)
-                            AgentControlHub.setProposalPending(false)
-                        }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -469,18 +469,26 @@ class ProactiveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         scope.cancel()
-        AgentControlHub.setProposalPending(false)
         super.onDestroy()
     }
 
-    private fun ensureChannel() {
+    private fun buildFallbackServiceNotification(): android.app.Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(SERVICE_CHANNEL_ID) == null) {
+        val channel = "assistant_proactive_fallback"
+        if (nm.getNotificationChannel(channel) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(SERVICE_CHANNEL_ID, "主动助手后台服务", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "保持主动助手运行（仅在你手动开启主动提问后）"
+                NotificationChannel(channel, "助手 · 主动提醒", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "主动提醒已开启（仅在你手动开启主动提问后）"
                 }
             )
         }
+        return NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_stat_airko)
+            .setContentTitle("助手")
+            .setContentText("主动提醒已开启 · 只在需要时发消息")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
     }
 }

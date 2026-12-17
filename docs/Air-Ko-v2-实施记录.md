@@ -100,3 +100,82 @@
 - [x] 更新 README 新功能/限制说明。
 - [x] commit 到 `feat/airko-v2-all`（`d465548`，未 push）。
 - [x] 最终报告只声称已验证的内容；真机项列为"待真机验证"。
+
+---
+
+# 2026-12-17 真机反馈迭代（用户 4 点反馈）
+
+真机：**OPPO Pad 4 Pro（OPD2409）**，Android 17 / API 37，ColorOS 17.0.0.103(CN01)，Shizuku 13.6.0 已运行并授权；`adb devices` 在线。本轮不再只是静态编译，以下均做了真机安装、操作、截图与 `dumpsys notification` 对照。
+
+## 1. 虚拟屏慢/难操作/画质低
+
+**根因**：旧实现把虚拟屏按 3392×2400@420dpi 原生像素渲染，却把预览/AI 截图都压到 **360px 宽**（低功耗模式）且 80ms 才出一帧；直接触摸用两套 Compose 手势识别，DOWN 要等点击/滑动阈值，拖动起步丢失；底部提示条还遮住预览。冷启动 Shizuku 绑定约 1s 暴露在点击应用之后。
+
+**修改**（`virtualscreen/`、`VirtualScreenPage.kt`、`VirtualScreenTools.kt`）：
+- 虚拟屏按同宽高比缩到宽 **1600px**、DPI 同比例（3392×2400@420 → 1600×1132@198dpi；dp 逻辑尺寸保持 ~1292×914dp），像素量约降到 1/4.5。
+- 预览/AI 帧统一 **1280px**（不再有 360px 低质模式）；预览页前台高帧率 32ms ≈30fps，离开预览回到 80ms 低功耗；工具点击/截图后短暂升帧。
+- 进入页面先 `prewarm`（提前绑定 Shizuku UserService）；打开虚拟屏时再 `prepare` 已为 0ms。`prepare` 加互斥防止预绑定与打开竞态。
+- 预览改为**单一原始指针管线**：DOWN 立即注入、MOVE 连续注入、UP 立即结束；不再用 tap/drag 识别器。移除底部遮挡提示条与旧悬浮胶囊。
+- `screenshotJpeg` 默认 1200px/88；虚拟屏页显示 1280px 帧。
+
+**真机实测**（12-17 11:23 / 11:45）：
+- `prewarm prepare=READY in 967ms`（藏进挑应用的等待里）；`openApp ok: prepare=0ms create=10~41ms total=76~86ms size=1600x1132@198dpi`；之后是 ChatGPT 自身冷启动。
+- 截图：ChatGPT 侧栏/中文文字清晰锐利；在预览里直接点 ChatGPT 搜索图标，立刻进入 “Search chats, files, and projects” 搜索页（单次 tap 生效，无手势延迟）；无顶部遮挡条；无假悬浮球。
+- 真实截图保存在本会话临时目录（`C:\tmp\vd2_final.png`、`vd4_before_tap.png`、`vd4_after_search_tap.png`）。
+
+## 2. 聊天页入口与设置信息架构
+
+- 删除聊天输入框上方 `AgentHomePanel`（虚拟屏/语音通话/视频通话/实验室文字入口）。
+- 顶栏 actions 顺序：`AgentTopBarStatus`（子智能体计数）→ 设备控制红绿灯 → **虚拟屏**（`PictureInPictureOn`）→ **语音通话**（`Voice`）→ **视频通话**（`Video01`）→ 终端 → 桌面 → 菜单 → 新对话。三个纯 IconButton 无文字，虚拟屏运行中 tint primary；真机截图确认红绿灯与终端之间三个图标。
+- 删除 设置→Agent 实验室 的入口、页面、路由（`AgentLabPage.kt` 已删）；设置按内容分发：
+  - 设置 → 设备控制 → 虚拟屏 → **虚拟屏与悬浮控制**：虚拟屏状态/打开/停止、鼠标指针悬浮层授权（明确仅指针，不再声称承载灵动岛）、**系统流体云 Live Update 授权状态与跳转**、敏感权限说明、熄屏/后台/唤醒锁。
+  - 设置 → 偏好设置 → 通知 → **主动助手**：全部主动设置 + 权限 + 立即检查 + **发送测试提醒**；不再有“追加到最近对话”，改为说明每次新建对话。
+  - 设置 → Harness：子智能体深度/并发、向量记忆（始终可见可改）。
+  - 聊天抽屉 → 统计 → **用量账本**；设置 → 偏好设置 → 界面偏好 → **字体与自创语言**；设置 → 插件 → **DSH 插件兼容（实验）**。
+- 真机验证：顶栏图标可见；主设置无 Agent 实验室；设备控制→虚拟屏与悬浮控制、通知→主动助手页面均打开并显示预期内容；视频图标成功打开 RealtimeCallActivity（摄像头预览正常，未配置 ASR 时显示可读错误页并可返回）。
+
+## 3. 主动通知：新对话、修复找不到、助手身份
+
+**根因**：旧实现把主动消息追加到最后一次 `lastConversationId`（可能尚未落库/已删除），通知点开再带这个 id，故有时找不到；通知标题为 “Air-Ko 想和你聊聊”，使用 Air-Ko 通道/图标，并启动 AgentControlService 的 Air-Ko 控制面。
+
+**修改**：
+- `ProactiveEngine.deliver` 每次都 `Conversation.ofId(Uuid.random)` 新建对话，标题 `主动提醒 · HH:mm`，写入助手消息并 `chatService.saveConversation` 落库成功后再发通知；返回新对话 id。`appendToConversation` 字段保留但忽略。
+- `ProactiveNotify` 新文件：每个助手独立通知渠道 `<助手名> · 主动提醒`；通知 title = 助手名，subText = 主动提醒（ColorOS 合并显示如 “清饰 · 主动提醒”），large icon = 助手头像（`AssistantAvatarLoader`：Image 本地/远程/data URL、Emoji、名字哈希渐变首字兜底）；用助手头像生成 96px small icon（ColorOS 可强制改回应用图标，见限制）；不设置分组摘要，不启动 AgentControlService；按对话 id 作 tag，多条通知不互覆盖；PendingIntent 用 `airko://proactive/<id>` data + 唯一 requestCode，点开直达该新对话，保存失败则不带旧 id。
+- `ProactiveService` 前台服务通知也改为助手名字/头像与独立渠道；不再设置 `proposalPending` / 启动 Air-Ko 控制通知。`ProactiveSettingsPage` 增加「发送测试提醒」（不调用模型）便于真机验证。
+
+**真机实测**（11:39）：点「发送测试提醒」→ `ProactiveEngine` 新建 `9f4f1a3c-f76e-418e-b1e3-5b4e15c692df`，通知 tag 为该 id；通知栏显示 “清饰 · 主动提醒 / 这是一条测试提醒…”；点通知 → 打开标题 “主动提醒 · 11:39” 的新对话，消息正文完整（截图 `proactive_opened2.png`）；抽屉列表新增该对话。原先的 `/data` 会话未被复用。
+
+**ColorOS 限制**：ColorOS 15/17 会强制用应用图标作为通知小图标（dumpsys 里 `oplus_small_icon=Icon(BITMAP 96x96)` 已写入，但 `oplus_smallicon_use_app_icon` 被系统覆盖为 true）。因此通知栏最左侧仍是 Air-Ko 的 Air 图标；助手头像显示在卡片右侧 large icon、助手名字显示在标题，渠道按助手独立。多个通知同时存在时，展开分组仍由系统显示应用名 Air-Ko；这是系统级分组，不改包名/不用 Xposed 无法消除。
+
+## 4. 真灵动岛：接入 Android 16 Live Updates（ColorOS 流体云）
+
+**根因**：旧“灵动岛”是 `TYPE_APPLICATION_OVERLAY` 自绘悬浮胶囊 + 通知，并非系统岛；并且系统对本应用的 `POST_PROMOTED_NOTIFICATIONS` appop 默认是 **ignore**，即使通知带提升字段也不会被提升。
+
+**修改**：
+- 删除 `AgentControlService` 里的 `AgentIslandView` 自绘悬浮胶囊/面板与其添加逻辑；`SYSTEM_ALERT_WINDOW` 仅保留给主屏不可触摸鼠标指针。
+- `AgentControlService` 常驻通知改为真正 **Live Update**：新渠道 `agent_live_updates_v2`（`IMPORTANCE_DEFAULT`）、`NotificationCompat.ProgressStyle` + ProgressTrackerIcon + 进度段、`setShortCriticalText(chip)`、`setRequestPromotedOngoing(true)`、显式 `android.colorized=false` + `android.requestPromotedOngoing=true` extras、`setOngoing(true)`、`setContentTitle`、无自定义 view、非 group summary、colorized=false；短文本按阶段：`工具/思考中/写回复/待确认/虚拟屏/通话中/使用中`。
+- **唯一岛位**：原先聊天生成的 `ChatNotificationManager` 会发 `2002`（另一个 PROMOTED_ONGOING），与 `2011` 叠成两张卡。现改为：`ChatNotificationManager` 只把流式消息提取为阶段摘要（工具名/思考尾/回复尾，约 1s 节流）写入 `AgentControlHub.setRunProgress`；不再发 2002 Live Update（旧 2002 在结束时清理）。`ChatGenerationForegroundService` 不再启动，前台服务生命周期与通知统一由 `AgentControlService` 承担；`ChatService.markRunStarted/Finished` 维护唯一 FGS。完成通知（`chat_completed`）仍保留。
+- 通知标题/内容改为助手名 + 阶段 subText + 内容摘要（例：`清饰` / `正在运行工具：eval_javascript` / 工具入参）；动作：`虚拟屏`、`强制打断`（运行中）/`打开 Air-Ko`（空闲）；点卡片默认打开当前活跃对话（无活跃则打开 App）。
+- 系统设置联动：`VirtualScreenSettingsPage` 读取 `NotificationManager.canPostPromotedNotifications()`，未开启时红色说明 + 「开启系统流体云（实时活动）」按钮；Intent `Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`（带本应用包名），失败回退应用通知设置；返回 onResume 刷新。
+- 真机已将该 appop 设为 allow（系统设置页「Show Live Updates on Live Alerts」开关打开）；这是用户安装后必须确认的开关，否则只能显示普通常驻通知。
+
+**真机实测**：
+- 开启前：`dumpsys notification` 中 2011 无 `PROMOTED_ONGOING`，`appops get ... POST_PROMOTED_NOTIFICATIONS` 为 `ignore`（系统默认）；开启后同一通知出现 `flags=...|PROMOTED_ONGOING` 与 `android.shortCriticalText`，`appops` 为 `allow`。
+- 主屏顶部出现系统流体云胶囊（截图 `home_unified_running.png`：`A 思考中`）；点胶囊出现系统 `SeedlingCard`（截图 `unified_expanded.png`），含 `虚拟屏` / `强制打断` 按钮；此前的自绘悬浮球已消失。
+- 交互测试 1：虚拟屏运行→胶囊显示 `虚拟屏`→点胶囊→点 `虚拟屏` → 实际打开 Air-Ko 虚拟屏页。交互测试 2：发长文生成→回桌面→胶囊 `思考中`→点开→`强制打断` → 任务结束（日志 `JobCancellationException`，会话停在第 20 段半句，完成通知出现），2011 通知消失。交互测试 3：统一后 `dumpsys notification` 仅 2011 为 `PROMOTED_ONGOING`（2002 不再存在）。
+- 对旧版流程的回归：视频通话入口、主动通知、虚拟屏页面与设置页均可正常打开。
+
+## 本轮仍需注意
+
+- ColorOS 会强制应用级通知小图标（见 §3）；流体云胶囊图标也是 Air-Ko 的 `A` 图标（短文本后为阶段名称），不是助手头像；这是系统渲染规则。
+- 真流体云依赖系统 per-app 实时活动开关，默认关闭；设置页已给提示与一键跳转；本机已通过 `appops set com.airko.app.debug POST_PROMOTED_NOTIFICATIONS allow` 打开。
+- 虚拟屏为 1600px 逻辑宽度 + 198dpi 的性能/清晰度折中，没做“原生 3392px 分辨率”可选开关；若需要可后续加质量档位。
+- 主动提醒后台仍在 FGS 常驻通知中显示为助手身份；展开分组由系统加 Air-Ko 应用名。
+- 强制打断测试发生在生成接近完成时；取消日志与半句末尾表明生效，但不是启动后 1 秒内的极限时延测试。
+- 本轮没有跑真机 automated UI 测试；以上为 adb 操作/截图/dumpsys 手工证据。
+
+## 本轮最终验证/构建（2026-12-17 12:10）
+
+- 单测：`:app:testDebugUnitTest` **600 tests / 0 failed / 10 skipped（75 classes）**；`:ai:testDebugUnitTest` 239 / 0 failed；`:workspace:testDebugUnitTest` 48 / 0 failed / 13 skipped。
+- 最终 APK：`gradlew.bat :app:assembleDebug -x :web:buildWebUi` → BUILD SUCCESSFUL；`app/build/outputs/apk/debug/app-universal-debug.apk`（105MB，12:09 构建）、`app-arm64-v8a-debug.apk`（约 90MB）。本轮 web-ui 无改动，沿用已重建静态资源。
+- 真机最终冒烟：安装后启动正常；顶栏图标正常；设备控制→虚拟屏与悬浮控制、通知偏好→主动助手页面正常；`发送测试提醒` → 新建对话 `主动提醒 · 12:09` 并从通知点开成功；12:09 新通知渠道 `assistant_proactive_…`（消息）与 `assistant_proactive_service_…`（低优先级常驻服务）分别存在（ColorOS 仍按应用聚合，见限制）；2011 仍是唯一 PROMOTED_ONGOING。

@@ -28,16 +28,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionNotification
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -46,6 +50,7 @@ import org.koin.androidx.compose.koinViewModel
 @Composable
 fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
     var displaySetting by remember(settings) { mutableStateOf(settings.displaySetting) }
 
     fun updateDisplaySetting(setting: DisplaySetting) {
@@ -106,6 +111,19 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             headlineContent = { Text(stringResource(R.string.setting_display_page_live_update_notification)) },
                         )
                     }
+                }
+            }
+
+            item {
+                CardGroup {
+                    item(
+                        onClick = { navController.navigate(Screen.ProactiveSettings) },
+                        headlineContent = { Text("主动助手") },
+                        supportingContent = {
+                            Text("后台读取通知与屏幕文字，让 fast model 判断是否值得主动提醒；含开关、权限、间隔 / 冷却 / 上限、静默时段与兴趣")
+                        },
+                        leadingContent = { CardGroupIcon(HugeIcons.Notification01) },
+                    )
                 }
             }
         }

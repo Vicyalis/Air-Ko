@@ -16,8 +16,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
@@ -26,13 +26,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,13 +39,12 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.agentcontrol.AgentControlHub.State
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import kotlin.math.max
 
 /**
  * One persistent control surface for everything the agent is doing:
- * - an ongoing notification with "virtual screen" + "force stop" actions;
- * - a system-wide capsule at the top of the screen (SYSTEM_ALERT_WINDOW) that expands into a
- *   control panel when tapped;
+ * - an ongoing **Android 16 Live Update** notification (progress style + shortCriticalText +
+ *   requestPromotedOngoing). ColorOS 16/17 promotes it into the real system "流体云" capsule/card;
+ *   on other systems it is a normal ongoing notification with the same actions;
  * - a non-interactive mouse-pointer overlay for the physical screen (agent pointer).
  *
  * The actual virtual-screen preview is [me.rerere.rikkahub.ui.pages.virtualscreen.VirtualScreenPage];
@@ -60,7 +56,7 @@ class AgentControlService : Service() {
         const val ACTION_OPEN_VIRTUAL_SCREEN = "me.rerere.rikkahub.action.OPEN_VIRTUAL_SCREEN"
         private const val ACTION_FORCE_STOP = "me.rerere.rikkahub.action.FORCE_STOP_AGENT"
         private const val ACTION_SERVICE_START = "me.rerere.rikkahub.action.AGENT_CONTROL_SERVICE_START"
-        const val CHANNEL_ID = "agent_control"
+        const val CHANNEL_ID = "agent_live_updates_v2"
         const val NOTIFICATION_ID = 2011
 
         fun start(context: Context) {
@@ -111,6 +107,19 @@ class AgentControlService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        private fun pendingOpenActive(context: Context, conversationId: String?): PendingIntent {
+            val intent = Intent(context, RouteActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                if (!conversationId.isNullOrBlank()) putExtra("conversationId", conversationId)
+            }
+            return PendingIntent.getActivity(
+                context,
+                2014,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
         private fun pendingOpenApp(context: Context): PendingIntent {
             val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 ?: Intent(context, RouteActivity::class.java)
@@ -121,7 +130,6 @@ class AgentControlService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
-    private var islandView: AgentIslandView? = null
     private var pointerOverlay: PointerOverlayView? = null
     private var wasActive = false
     private var stopScheduled = false
@@ -192,10 +200,14 @@ class AgentControlService : Service() {
 
     private fun ensureChannel() {
         val nm = getSystemService(NotificationManager::class.java)
+        // 旧实验渠道（low importance / 旧 id）清掉，避免用户仍看到旧通知或旧排名。
+        listOf("agent_control", "agent_live_updates").forEach { old ->
+            runCatching { if (nm.getNotificationChannel(old) != null) nm.deleteNotificationChannel(old) }
+        }
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Air-Ko 实时控制", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "显示 Air-Ko 的 Agent 运行状态、虚拟屏与敏感权限提醒，可随时强制打断"
+                NotificationChannel(CHANNEL_ID, "Air-Ko 实时任务（流体云）", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "以 Android 16 Live Update 显示 Air-Ko 的运行状态/虚拟屏/通话，可在系统胶囊与通知卡片中查看、打开虚拟屏或强制打断"
                     setShowBadge(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
@@ -212,46 +224,87 @@ class AgentControlService : Service() {
 
     private fun buildNotification(state: State): Notification {
         val caps = state.sensitiveCapabilities
-        val title = when {
-            caps.isNotEmpty() -> "Air-Ko 正在使用敏感能力：${caps.joinToString(" · ")}"
-            state.waitingApproval -> "Air-Ko 正在等待你的确认"
-            state.runActive -> "Air-Ko 正在工作"
-            state.virtualScreenActive -> "虚拟屏运行中"
-            state.proposalPending -> "Air-Ko 想和你聊聊"
-            else -> "Air-Ko 实时控制"
+        val running = state.runActive || state.activeSubagents > 0 || state.waitingApproval
+        val assistantName = state.activeRunLabel?.takeIf { it.isNotBlank() }
+        val statusParts = buildList {
+            if (running) {
+                state.progressTitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                if (state.waitingApproval) add("等待你的确认")
+                if (state.activeSubagents > 0) {
+                    add("子智能体 ${state.activeSubagents} 个" + (if (state.backgroundSubagents > 0) "（后台 ${state.backgroundSubagents}）" else ""))
+                }
+            }
+            if (state.virtualScreenActive) add("虚拟屏运行中")
+            if (state.microphoneActive) add("麦克风使用中")
+            if (state.cameraActive) add("摄像头使用中")
+            if (state.deviceControlActive) add("屏幕控制中")
+            if (state.backgroundTasks > 0) add("后台任务 ${state.backgroundTasks}")
+        }.distinct()
+        val statusLine = statusParts.joinToString(" · ")
+        val title = if (running) {
+            // 沿用原 ChatNotificationManager 的卡片形态：标题是助手名，subText 是阶段/工具。
+            assistantName ?: "Air-Ko 正在工作"
+        } else {
+            when {
+                state.virtualScreenActive -> "虚拟屏运行中"
+                state.microphoneActive || state.cameraActive -> "Air-Ko 正在通话"
+                caps.isNotEmpty() -> "Air-Ko 正在使用敏感能力：${caps.joinToString(" · ")}"
+                state.proposalPending -> "Air-Ko 想和你聊聊"
+                else -> "Air-Ko 实时控制"
+            }
         }
-        val text = buildString {
-            state.activeRunLabel?.takeIf { it.isNotBlank() }?.let { append(it) }
-            if (state.activeSubagents > 0) {
-                if (isNotEmpty()) append(" · ")
-                append("子智能体 ${state.activeSubagents} 个运行中")
-                if (state.backgroundSubagents > 0) append("（后台 ${state.backgroundSubagents}）")
-            }
-            if (state.backgroundTasks > 0) {
-                if (isNotEmpty()) append(" · ")
-                append("后台任务 ${state.backgroundTasks}")
-            }
-            if (state.virtualScreenActive) {
-                if (isNotEmpty()) append(" · ")
-                append("虚拟屏运行中")
-            }
-            if (isEmpty()) append("点击查看控制与敏感权限状态")
+        val detail = state.progressDetail?.takeIf { it.isNotBlank() && running }?.take(220)
+        val text = if (running) {
+            detail ?: statusLine.ifEmpty { "正在工作" }
+        } else if (state.virtualScreenActive) {
+            "虚拟屏正在后台运行，主屏不受影响"
+        } else if (state.microphoneActive || state.cameraActive) {
+            "麦克风/摄像头使用中"
+        } else {
+            "点击查看控制与敏感权限状态"
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        // ColorOS 16/17 通过 Android 16 Live Updates 把符合条件的 ongoing 通知提升为系统「流体云」
+        // 胶囊/卡片；状态栏胶囊文本单独由 shortCriticalText 提供（ColorOS 只认这个字段）。
+        val chipText = when {
+            state.waitingApproval -> "待确认"
+            state.microphoneActive || state.cameraActive -> "通话中"
+            running -> state.progressChip?.takeIf { it.isNotBlank() }?.take(7) ?: "处理中"
+            state.virtualScreenActive -> "虚拟屏"
+            state.activeSubagents > 0 -> "子智能体"
+            caps.isNotEmpty() -> "使用中"
+            else -> "Air-Ko"
+        }
+        val accent = 0xFF4F7CFF.toInt()
+        val progressStyle = NotificationCompat.ProgressStyle()
+            .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_stat_airko))
+            .setProgressIndeterminate(true)
+            .addProgressSegment(NotificationCompat.ProgressStyle.Segment(1000).setColor(accent))
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_airko)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(progressStyle)
+            .setShortCriticalText(chipText)
+            .setRequestPromotedOngoing(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setColorized(false)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(pendingOpenApp(this))
+            .setContentIntent(pendingOpenActive(this, state.activeConversationId?.takeIf { running }))
             .addAction(0, "虚拟屏", pendingOpenVirtual(this))
-            .addAction(0, if (state.runActive || state.activeSubagents > 0) "强制打断" else "打开 Air-Ko", if (state.runActive || state.activeSubagents > 0) pendingForceStop(this) else pendingOpenApp(this))
-            .build()
+            .addAction(0, if (running) "强制打断" else "打开 Air-Ko", if (running) pendingForceStop(this) else pendingOpenApp(this))
+        if (running && statusLine.isNotBlank() && statusLine != text) {
+            builder.setSubText(statusLine)
+        }
+        // Android 16 QPR1+/17 新模型需要显式 android.colorized=false；旧 ColorOS 16 用 colorized=true。
+        // 这里按 Android 17 设备显式写 extras，并保留 androidx 的 request 位；系统不认可时静默退回普通通知。
+        builder.addExtras(Bundle().apply {
+            putBoolean("android.colorized", false)
+            putBoolean("android.requestPromotedOngoing", true)
+        })
+        return builder.build()
     }
 
     private fun updateNotification(state: State) {
@@ -264,12 +317,7 @@ class AgentControlService : Service() {
         if (active) {
             wasActive = true
             stopScheduled = false
-            if (Settings.canDrawOverlays(this)) {
-                if (islandView == null) addIsland()
-                islandView?.render(state)
-            }
         } else {
-            removeIsland()
             if (wasActive && !stopScheduled) {
                 stopScheduled = true
                 scope.launch {
@@ -283,48 +331,6 @@ class AgentControlService : Service() {
                 }
             }
         }
-    }
-
-    private fun addIsland() {
-        val view = AgentIslandView(
-            context = this,
-            onOpenVirtual = {
-                openVirtualScreen(this)
-                viewCollapse()
-            },
-            onOpenApp = {
-                openApp(this)
-                viewCollapse()
-            },
-            onStop = {
-                AgentControlHub.requestStop()
-                islandView?.render(AgentControlHub.state.value.copy(runActive = false, activeRunLabel = "正在停止…"))
-            },
-        )
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(8)
-        }
-        runCatching { windowManager.addView(view, params) }
-            .onSuccess { islandView = view }
-            .onFailure { islandView = null }
-    }
-
-    private fun viewCollapse() {
-        islandView?.collapse()
-    }
-
-    private fun removeIsland() {
-        islandView?.let { runCatching { windowManager.removeView(it) } }
-        islandView = null
     }
 
     private fun updatePointer(pointer: AgentPointer.State) {
@@ -352,7 +358,6 @@ class AgentControlService : Service() {
     }
 
     private fun removeViews() {
-        removeIsland()
         pointerOverlay?.let { runCatching { windowManager.removeView(it) } }
         pointerOverlay = null
     }
@@ -387,165 +392,6 @@ class AgentControlService : Service() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-}
-
-private class AgentIslandView(
-    context: Context,
-    private val onOpenVirtual: () -> Unit,
-    private val onOpenApp: () -> Unit,
-    private val onStop: () -> Unit,
-) : FrameLayout(context) {
-    private val pill: LinearLayout
-    private val pillText: TextView
-    private val dot: View
-    private val panel: LinearLayout
-    private val status: TextView
-    private val stopButton: Button
-    private val openVirtualButton: Button
-    private var expanded = false
-    private var lastState: State? = null
-
-    init {
-        setPadding(dp(6), dp(4), dp(6), dp(4))
-        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        addView(root)
-
-        pill = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(8), dp(18), dp(8))
-            background = rounded(Color.parseColor("#E61B1B1F"), 999f)
-            elevation = dp(6).toFloat()
-            setOnClickListener { toggle() }
-        }
-        dot = View(context).apply {
-            background = rounded(Color.parseColor("#38D39F"), 999f)
-            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
-        }
-        pillText = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            maxLines = 1
-            setPadding(dp(9), 0, 0, 0)
-        }
-        pill.addView(dot)
-        pill.addView(pillText)
-        root.addView(pill)
-
-        panel = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(Color.parseColor("#F21B1B1F"), 22f)
-            elevation = dp(10).toFloat()
-            visibility = GONE
-            layoutParams = LinearLayout.LayoutParams(dp(272), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            }
-        }
-        status = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setPadding(0, 0, 0, dp(10))
-            maxLines = 5
-        }
-        panel.addView(status)
-        val row1 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        openVirtualButton = button("虚拟屏", Color.parseColor("#3A3A44"), Color.WHITE) { onOpenVirtual() }
-        val openAppButton = button("打开 Air-Ko", Color.parseColor("#3A3A44"), Color.WHITE) { onOpenApp() }
-        row1.addView(openVirtualButton)
-        row1.addView(openAppButton)
-        panel.addView(row1)
-        stopButton = button("强制打断 AI", Color.parseColor("#8B2E3A"), Color.WHITE) { onStop() }
-        stopButton.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(8) }
-        panel.addView(stopButton)
-        root.addView(panel)
-    }
-
-    fun render(state: State) {
-        lastState = state
-        val caps = state.sensitiveCapabilities
-        val parts = mutableListOf<String>()
-        if (state.runActive) parts += if (state.waitingApproval) "等待确认" else "工作中"
-        if (state.virtualScreenActive) parts += "虚拟屏"
-        if (state.activeSubagents > 0) parts += "子智能体 ${state.activeSubagents}"
-        if (state.backgroundSubagents > 0) parts += "后台 ${state.backgroundSubagents}"
-        if (state.backgroundTasks > 0) parts += "任务 ${state.backgroundTasks}"
-        if (caps.isNotEmpty()) parts += "权限: ${caps.joinToString("/")}"
-        pillText.text = if (parts.isEmpty()) "Air-Ko" else parts.joinToString(" · ")
-        dot.background = rounded(
-            when {
-                caps.isNotEmpty() -> Color.parseColor("#F0A030")
-                state.waitingApproval -> Color.parseColor("#F0C030")
-                else -> Color.parseColor("#38D39F")
-            },
-            999f,
-        )
-        stopButton.text = if (state.runActive || state.activeSubagents > 0) "强制打断 AI" else "关闭提示"
-        if (expanded) refreshPanel()
-    }
-
-    private fun refreshPanel() {
-        val state = lastState ?: return
-        status.text = buildString {
-            append("状态：")
-            append(
-                when {
-                    state.waitingApproval -> "等待你的工具审批"
-                    state.runActive -> "Agent 正在运行"
-                    state.virtualScreenActive -> "虚拟屏在后台运行"
-                    else -> "空闲"
-                }
-            )
-            state.activeRunLabel?.takeIf { it.isNotBlank() }?.let { append("\n任务：").append(it) }
-            if (state.activeSubagents > 0 || state.backgroundSubagents > 0) {
-                append("\n子智能体：${state.activeSubagents} 个调用中")
-                if (state.backgroundSubagents > 0) append("，${state.backgroundSubagents} 个后台运行")
-            }
-            if (state.backgroundTasks > 0) append("\n后台任务：${state.backgroundTasks} 个")
-            if (state.sensitiveCapabilities.isNotEmpty()) append("\n敏感权限：${state.sensitiveCapabilities.joinToString("、")}")
-            if (state.virtualScreenActive) append("\n虚拟屏正在后台运行，主屏不受影响")
-            append("\n直接触摸虚拟屏不会打断 AI；只有“强制打断”会停止当前任务。")
-        }
-    }
-
-    private fun toggle() {
-        expanded = !expanded
-        panel.visibility = if (expanded) VISIBLE else GONE
-        if (expanded) refreshPanel()
-    }
-
-    fun collapse() {
-        expanded = false
-        panel.visibility = GONE
-    }
-
-    private fun button(text: String, bg: Int, fg: Int, onClick: () -> Unit): Button =
-        Button(context).apply {
-            this.text = text
-            setTextColor(fg)
-            textSize = 12f
-            isAllCaps = false
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = rounded(bg, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(4)
-            }
-            setOnClickListener { onClick() }
-        }
-
-    private fun rounded(color: Int, radiusDp: Float): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        setColor(color)
-        cornerRadius = radiusDp * resources.displayMetrics.density
-    }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }
 
 private class PointerOverlayView(context: Context) : View(context) {

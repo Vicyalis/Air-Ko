@@ -141,6 +141,17 @@ fun PluginsPage(vm: PluginsVM = koinViewModel()) {
                 }
             }
 
+            item(key = "dsh_compat") {
+                CardGroup {
+                    item(
+                        onClick = { navController.navigate(Screen.DshCompat) },
+                        headlineContent = { Text("DSH 插件兼容（实验）") },
+                        supportingContent = { Text("查看 DSH 插件兼容分层、导入提示词包与本地桥接状态") },
+                        leadingContent = { CardGroupIcon(HugeIcons.Puzzle) },
+                    )
+                }
+            }
+
             item(key = "installed") {
                 CardGroup(title = { Text(stringResource(R.string.plugins_installed_title)) }) {
                     if (plugins.isEmpty()) {

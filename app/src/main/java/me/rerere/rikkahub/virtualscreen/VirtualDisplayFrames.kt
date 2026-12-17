@@ -115,7 +115,9 @@ class VirtualDisplayFrames private constructor(
                 (tempBuffer as Buffer).rewind()
                 bitmap.copyPixelsFromBuffer(tempBuffer)
             }
-            val targetMaxWidth = if (highQuality) width else minOf(PREVIEW_MINI_MAX_WIDTH, width)
+            // 统一输出足够清晰的预览帧（不再在低功耗模式降到 360px——那会让预览/AI 截图都糊）。
+            // 真正的速度优化靠 1600px 虚拟屏 + 自适应帧间隔，而不是牺牲预览分辨率。
+            val targetMaxWidth = minOf(PREVIEW_MAX_WIDTH, width)
             val previewH = maxOf(1, height * targetMaxWidth / width)
             val preview = Bitmap.createBitmap(targetMaxWidth, previewH, Bitmap.Config.ARGB_8888)
             Canvas(preview).drawBitmap(
@@ -135,8 +137,9 @@ class VirtualDisplayFrames private constructor(
     companion object {
         private const val TAG = "AirKoVirtualDisplay"
         private const val FRAME_INTERVAL_LOW_POWER_MS = 80L
-        private const val FRAME_INTERVAL_HIGH_QUALITY_MS = 16L
-        private const val PREVIEW_MINI_MAX_WIDTH = 360
+        // 32ms ≈ 30fps 足够触摸手感；16ms 在 1600px 帧上 copy+scale 会明显抢 CPU。
+        private const val FRAME_INTERVAL_HIGH_QUALITY_MS = 32L
+        private const val PREVIEW_MAX_WIDTH = 1280
 
         suspend fun open(
             controller: VirtualDisplayController,
