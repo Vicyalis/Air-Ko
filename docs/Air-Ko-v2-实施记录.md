@@ -370,7 +370,7 @@ Invalid content-type: null
 ## 0.0.11 发布（2026-12-17）
 
 - 版本：`versionCode 11` / `versionName 0.0.11`；发布变体走 `assembleRelease`（`com.airko.app.debug`，debug 签名，可覆盖升级；带 baseline profile）。
-- 提交：`main`（fast-forward 自 `feat/airko-v2-all`）→ `072ee77`（ChatGPT 账号 SSE 修复）→ `ec24b16`（0.0.11 版本 / README / 本文档）；分支 `airko-0.0.11` 与 tag `airko-0.0.11` 指向 `ec24b16`。
+- 提交：`main`（fast-forward 自 `feat/airko-v2-all`）→ `072ee77`（ChatGPT 账号 SSE 修复）→ `ec24b16`（0.0.11 版本 / 本文档）→ `dd52575`（README 重写、新增 CHANGELOG 与 docs 索引）；分支 `airko-0.0.11`、tag `airko-0.0.11` 与 `main` 同步为最新文档提交。
 - GitHub Release：<https://github.com/Vicyalis/Air-Ko/releases/tag/airko-0.0.11>；附件 `Air-Ko-0.0.11-arm64.apk`（72,207,876 B）、`Air-Ko-0.0.11-universal.apk`（87,284,468 B）；本地副本在 `app/release/`（gitignore）与 `takeover/deliverables/`。
 - 发布说明：本次 0.0.11 汇总两轮反馈（W0–W5 大改 + 真机反馈 + 第二批 9 项）+ ChatGPT 账号模式无法聊天的修复（`Invalid content-type: null`），详见本文件。
 - 最终验证（0.0.11 构建）：`:ai:testDebugUnitTest` **278 / 0 failed**；`:app:testDebugUnitTest` **677 / 0 failed / 10 skipped**；`:workspace:testDebugUnitTest` **52 / 0 failed / 14 skipped**；`:app:assembleRelease -x :web:buildWebUi -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease` BUILD SUCCESSFUL（lintVital 因本机连 Google Maven 超时会卡住，发布构建跳过该网络 lint 任务；release APK 已装回真机验证：versionName 0.0.11 / versionCode 11、启动正常）。
