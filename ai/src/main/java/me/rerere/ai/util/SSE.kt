@@ -16,6 +16,11 @@ import java.io.IOException
 class SSEEventSource(
     private val request: Request,
     private val listener: EventSourceListener,
+    /**
+     * 是否允许响应缺少 Content-Type。默认 false（按 SSE 规范必须是 text/event-stream）；
+     * OpenAI Codex 账号后端当前返回 200 + SSE 正文却不带 Content-Type，账号模式需要打开。
+     */
+    private val allowMissingContentType: Boolean = false,
 ) : EventSource,
     ServerSentEventReader.Callback,
     Callback {
@@ -54,7 +59,7 @@ class SSEEventSource(
 
             val body = response.body
 
-            if (!body.isEventStream()) {
+            if (!body.isEventStream(allowMissingContentType)) {
                 listener.onFailure(
                     this,
                     IllegalStateException("Invalid content-type: ${body.contentType()}"),
@@ -93,8 +98,9 @@ class SSEEventSource(
         }
     }
 
-    private fun ResponseBody.isEventStream(): Boolean {
-        val contentType = contentType() ?: return false
+    private fun ResponseBody.isEventStream(allowMissing: Boolean): Boolean {
+        // 缺少 Content-Type：仅在显式允许时按 SSE 处理（Codex 账号后端实测为无头 SSE）。
+        val contentType = contentType() ?: return allowMissing
         return contentType.type == "text" && contentType.subtype == "event-stream"
     }
 
@@ -125,7 +131,10 @@ class SSEEventSource(
     }
 
     companion object {
-        fun factory(callFactory: Call.Factory) = EventSource.Factory { request, listener ->
+        fun factory(
+            callFactory: Call.Factory,
+            allowMissingContentType: Boolean = false,
+        ) = EventSource.Factory { request, listener ->
             val actualRequest =
                 if (request.header("Accept") == null) {
                     request.newBuilder().addHeader("Accept", "text/event-stream").build()
@@ -133,7 +142,7 @@ class SSEEventSource(
                     request
                 }
 
-            SSEEventSource(actualRequest, listener).apply {
+            SSEEventSource(actualRequest, listener, allowMissingContentType).apply {
                 connect(callFactory)
             }
         }

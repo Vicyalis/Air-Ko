@@ -31,6 +31,7 @@ import me.rerere.ai.util.HttpStatusException
 import me.rerere.ai.util.findHttpStatusException
 import me.rerere.ai.util.json
 import me.rerere.ai.util.mergeCustomHeaders
+import me.rerere.ai.util.SSEEventSource
 import me.rerere.ai.util.resolveStreamingFailure
 import me.rerere.common.http.await
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,7 +41,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
-import okhttp3.sse.EventSources
 
 private const val TAG = "CodexAccountAPI"
 
@@ -221,7 +221,11 @@ class CodexAccountAPI(
             }
         }
 
-        val eventSource = EventSources.createFactory(client).newEventSource(request, listener)
+        // 不用 okhttp-sse 的严格工厂：Codex 账号后端实测返回 200 + `event: ...` SSE 正文，
+        // 但响应头没有 Content-Type（okhttp-sse 会直接抛 Invalid content-type: null）。
+        // SSEEventSource 仅在显式允许时接受「缺少 Content-Type」，其余仍按 text/event-stream 校验。
+        val eventSource = SSEEventSource.factory(client, allowMissingContentType = true)
+            .newEventSource(request, listener)
         awaitClose { eventSource.cancel() }
     }.buffer(Channel.UNLIMITED)
 
