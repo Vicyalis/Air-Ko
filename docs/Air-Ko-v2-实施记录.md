@@ -179,3 +179,8 @@
 - 单测：`:app:testDebugUnitTest` **600 tests / 0 failed / 10 skipped（75 classes）**；`:ai:testDebugUnitTest` 239 / 0 failed；`:workspace:testDebugUnitTest` 48 / 0 failed / 13 skipped。
 - 最终 APK：`gradlew.bat :app:assembleDebug -x :web:buildWebUi` → BUILD SUCCESSFUL；`app/build/outputs/apk/debug/app-universal-debug.apk`（105MB，12:09 构建）、`app-arm64-v8a-debug.apk`（约 90MB）。本轮 web-ui 无改动，沿用已重建静态资源。
 - 真机最终冒烟：安装后启动正常；顶栏图标正常；设备控制→虚拟屏与悬浮控制、通知偏好→主动助手页面正常；`发送测试提醒` → 新建对话 `主动提醒 · 12:09` 并从通知点开成功；12:09 新通知渠道 `assistant_proactive_…`（消息）与 `assistant_proactive_service_…`（低优先级常驻服务）分别存在（ColorOS 仍按应用聚合，见限制）；2011 仍是唯一 PROMOTED_ONGOING。
+
+### 收尾补充（12:16）
+- 聊天进度上岛现在尊重原有两个开关：`enableNotificationOnMessageGeneration` 与 `enableLiveUpdateNotification` 同时为 true 才请求提升；否则仅显示普通常驻通知（虚拟屏/通话/屏幕控制等敏感状态仍始终上岛）。本机这两项均为 true，已实测 2011 仍 `PROMOTED_ONGOING`。
+- 虚拟屏 `RUNNING` 但首帧未到（应用冷启动中）时显示「正在等待应用画面…」加载态，不再是空白。
+- 最终 `:app:assembleDebug` 成功；`:app:testDebugUnitTest` 600/0 failed/10 skipped；APK 已刷新到 `takeover/deliverables/`（12:16，universal 105MB / arm64 90MB）。

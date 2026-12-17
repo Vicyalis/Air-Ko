@@ -163,6 +163,13 @@ fun VirtualScreenPage() {
                         Text(if (state.phase == VirtualDisplayPhase.PREPARING) "正在连接虚拟屏…" else "正在启动应用…")
                     }
                 }
+            } else if (state.phase == VirtualDisplayPhase.RUNNING && frames == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("正在等待应用画面…")
+                    }
+                }
             } else if (state.phase == VirtualDisplayPhase.RUNNING && frames != null) {
                 val bitmap = frames!!
                 val pointerVisible = pointer.visible && pointer.target == "virtual"

@@ -279,13 +279,17 @@ class AgentControlService : Service() {
             .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_stat_airko))
             .setProgressIndeterminate(true)
             .addProgressSegment(NotificationCompat.ProgressStyle.Segment(1000).setColor(accent))
+        // 尊重原有「生成消息后启用通知 / 实时更新通知」两个开关：聊天进度上岛必须两者都开。
+        // 虚拟屏/通话/屏幕控制等敏感状态不属于消息生成，始终上岛以便用户随时看到并可打断。
+        val chatLiveEnabled = runCatching {
+            val ds = org.koin.core.context.GlobalContext.get().get<SettingsStore>().settingsFlow.value.displaySetting
+            ds.enableNotificationOnMessageGeneration && ds.enableLiveUpdateNotification
+        }.getOrDefault(true)
+        val promote = state.microphoneActive || state.cameraActive || state.virtualScreenActive || !running || chatLiveEnabled
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_airko)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(progressStyle)
-            .setShortCriticalText(chipText)
-            .setRequestPromotedOngoing(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -298,12 +302,19 @@ class AgentControlService : Service() {
         if (running && statusLine.isNotBlank() && statusLine != text) {
             builder.setSubText(statusLine)
         }
-        // Android 16 QPR1+/17 新模型需要显式 android.colorized=false；旧 ColorOS 16 用 colorized=true。
-        // 这里按 Android 17 设备显式写 extras，并保留 androidx 的 request 位；系统不认可时静默退回普通通知。
-        builder.addExtras(Bundle().apply {
-            putBoolean("android.colorized", false)
-            putBoolean("android.requestPromotedOngoing", true)
-        })
+        if (promote) {
+            builder.setStyle(progressStyle)
+                .setShortCriticalText(chipText)
+                .setRequestPromotedOngoing(true)
+            // Android 16 QPR1+/17 新模型需要显式 android.colorized=false；旧 ColorOS 16 用 colorized=true。
+            // 这里按 Android 17 设备显式写 extras，并保留 androidx 的 request 位；系统不认可时静默退回普通通知。
+            builder.addExtras(Bundle().apply {
+                putBoolean("android.colorized", false)
+                putBoolean("android.requestPromotedOngoing", true)
+            })
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        }
         return builder.build()
     }
 
