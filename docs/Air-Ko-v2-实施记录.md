@@ -1,8 +1,8 @@
 # 2026-12-16 实施记录：W0–W5（"直接全部做完"）
 
-> 基线：`main @ fd1e611`（0.0.10）→ 工作分支 `feat/airko-v2-all`，实现提交 **`d465548`**（未 push）。
+> 基线：`main @ fd1e611`（0.0.10）→ 工作分支 `feat/airko-v2-all`：W0–W5 实现 `d465548` → 真机反馈迭代 `32de779`、`029dafd` → 第二批 9 项 `2f51931`。**0.0.11 于 2026-12-17 发布**（main + tag `airko-0.0.11`）。
 > 相关设计稿：`takeover/designs/2026-12-16-w0-scope-reset.md`、`takeover/designs/2026-12-16-w1-trust-fixes.md`。
-> **注意：本机没有连接 Android 设备/模拟器**；下列实现通过了编译与 JVM 单测，但虚拟屏、悬浮胶囊、Shizuku、摄像头/麦克风、真机 IME、Room 34→35 迁移等必须在真机/模拟器上实机验证后才能算"发布就绪"。文中逐项标注已验证与未验证。
+> **注意**：W0–W5 实现当时未连接 Android 设备，以下第 0–5 章主要基于编译与 JVM 单测（逐项标注已验证/未验证）；后续两轮反馈（见「真机反馈迭代」与「第二批 9 项反馈」两章）已在 OPPO Pad 4 Pro（Android 17 / ColorOS 17）上逐项真机验证。
 
 ## 0. 总览：24 条 + W0/W1 的落地位置
 
@@ -285,9 +285,34 @@
 - 新增 `ai/.../openai/{OpenAICodexOAuth,OpenAICodexAuthManager,OpenAICodexModels,CodexAccountAPI}.kt`；`ProviderSetting.OpenAI` 增 `authMode: OpenAIAuthMode=API_KEY`（旧 JSON 默认 API_KEY）；`OpenAIProvider` 在 ACCOUNT 模式把文本请求路由到 `https://chatgpt.com/backend-api/codex/responses`（Codex Responses SSE，去日志拦截器、Bearer access token + chatgpt-account-id + originator/version 头；去掉 temperature/top_p/max_output_tokens；`include` 含 `reasoning.encrypted_content`）；`listModels` 返回 12 个 Codex 预设（`gpt-6.3-astra` … `gpt-5.5`）；余额查询/Embedding/图片在账号模式明确报错并提示切回 API Key。
 - OAuth：Authorization Code + PKCE（client_id `app_EMoamEEZ73f0CkXaXp7hrann`、`auth.openai.com/oauth/authorize`、scope `openid profile email offline_access api.connectors.read api.connectors.invoke`、`codex_cli_simplified_flow`、state）；回调 `localhost:1455/auth/callback`（占用时 1457）由 `:oauth` 的 `OAuthLoopbackCallbackServer` + Custom Tabs 处理；token 用 Android Keystore AES-256-GCM 加密存私有 SharedPreferences（不入 Settings/日志/备份明文）；提前 5 分钟自动 refresh，401 强刷重试，退出先清本地再 best-effort revoke 8 秒超时。
 - UI（设置→模型与服务→提供商→OpenAI→配置）：官方 OpenAI 才显示「认证方式：API Key / ChatGPT 账号」；账号模式显示「ChatGPT 账号登录」卡片（未登录：登录按钮/等待/取消；已登录：套餐、邮箱、脱敏 account id、access 到期、退出、立即刷新），以及压缩后的额度说明与「账号模式模型」补齐按钮；切换方式/补模型后需点底部悬浮「保存」。
-- **真机实测**：切到「ChatGPT 账号」出现登录卡；点「登录 ChatGPT 账号」→ 系统 Edge Custom Tab 打开 `auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_…` → **OpenAI 页面返回 JSON：`unsupported_country_region_territory`**（当前网络所在国家/地区不支持）。因此**本机、当前网络无法完成真实登录**；未登录状态下无 token，未发起任何 Codex 请求。已切回 API Key 模式。
+- **真机实测（登录）**：切到「ChatGPT 账号」出现登录卡；点「登录 ChatGPT 账号」→ 系统 Edge Custom Tab 打开 `auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_…`。本机默认网络曾被 OpenAI 返回 `unsupported_country_region_territory`；**用户随后在可用网络环境下用自己的 ChatGPT Plus 账号完成登录**，设置页显示「已登录 / ChatGPT Plus / 账号 ID / access token 有效期至 2026-12-27 14:45」，`模型`页有 `GPT-6.2-Sol`、`GPT-6.3-Astra`（OpenAI provider 2 个模型），`清饰`助手聊天模型选为 `GPT-6.3-Astra`。
+- **0.0.11 修复：登录后聊天报 `Invalid content-type: null`**（详见下一小节）。
 - 单测：`OpenAICodexOAuthTest` 35 例全过（PKCE 向量、授权 URL、表单/JSON、claims、token 刷新/校验、错误映射、Codex 请求体/头、旧 JSON 兼容等）。
-- **限制（务必知悉）**：① **没有完成真实 ChatGPT 账号的端到端验证**——本机被地区限制挡住，登录、换 token、刷新、Codex `/responses`、额度/限速/风控、模型可用性都未真实跑通；② 走的是 Codex CLI 的公开 client_id 与 chatgpt.com 后端，属于逆向/非官方接入，**可能违反 OpenAI 条款、随时可被风控/下线**，有账号风险；③ 协议细节（refresh 用 JSON、localhost vs 127.0.0.1、是否发 OpenAI-Beta、instructions 位置）来自 2026-12-17 查阅的 codex main，服务端可能已不同；④ 账号模式只支持 Codex 文本+工具调用，不支持 embedding/图片/余额查询；⑤ 需支持地区的网络环境；`allowBackup` 下密文备份到新设备也无法解密（会清掉要求重登）。
+- **限制（务必知悉）**：① 真实账号已跑通「登录 → 文本对话 → 工具调用」（回复与用量由 OpenAI 返回）；但 **token 刷新/401 重试/退出撤销/过期行为、限速 429 的实际处理、其他 Codex 模型可用性、图片输入**仍未实测；② 走的是 Codex CLI 的公开 client_id 与 chatgpt.com 后端，属于逆向/非官方接入，**可能违反 OpenAI 条款、随时可被风控/下线**，有账号风险；③ 协议细节（refresh 用 JSON、localhost vs 127.0.0.1、是否发 OpenAI-Beta、instructions 位置）来自 2026-12-17 查阅的 codex main，服务端可能已不同；④ 账号模式只支持 Codex 文本+工具调用，不支持 embedding/图片/余额查询；⑤ 登录需要支持地区的网络环境（本机默认网络被 `unsupported_country_region_territory` 拒绝）；`allowBackup` 下密文备份到新设备也无法解密（会清掉要求重登）。
+
+### 0.0.11 修复：ChatGPT 账号模式登录后无法聊天（`Invalid content-type: null`）
+
+**现象**：用户登录 ChatGPT Plus 账号后，`清饰` 助手（`GPT-6.3-Astra` / OpenAI 账号模式）发消息，聊天里显示「消息生成失败」：
+
+```
+Invalid content-type: null
+    at okhttp3.sse.internal.RealEventSource.processResponse(RealEventSource.kt:64)
+    at okhttp3.sse.internal.RealEventSource.onResponse(RealEventSource.kt:49)
+```
+
+**诊断**：在 `OpenAIProvider` 的账号专用 client 上临时加响应诊断（仅日志），真机复现拿到：`code=200`、`contentType=null`，响应头有 `server: cloudflare`、`x-codex-plan-type: plus`、`x-codex-primary-used-percent: 0` 等；`peekBody` 正文是 `event: response.created` 的 SSE。即 **Codex 账号后端返回 `200 OK` + SSE 正文，但响应头没有 `Content-Type`**；okhttp-sse 的 `RealEventSource` 严格要求 `text/event-stream`，直接抛 `Invalid content-type: null`。API Key 模式的普通 Responses 端点带标准 Content-Type，所以此前只有账号模式坏。
+
+**修复**（`ai/src/main/java/me/rerere/ai/util/SSE.kt`、`ai/.../openai/CodexAccountAPI.kt`）：
+- 给项目内已有的 `SSEEventSource` 增加构造/工厂参数 `allowMissingContentType: Boolean = false`；`isEventStream(allowMissing)` 仅在 **显式允许且 Content-Type 缺失** 时按 SSE 处理；缺省仍严格校验，显式非 SSE 类型仍拒绝（不影响其它 provider）。
+- `CodexAccountAPI.streamOnce` 改用 `SSEEventSource.factory(client, allowMissingContentType = true)`；删除临时诊断日志；错误处理/401 刷新/429 重试逻辑不变。
+- 新增 `ai/src/test/.../util/SSEEventSourceTest.kt` 4 例：无 Content-Type + 允许 → 正常解析 2 个事件；无 Content-Type + 默认 → `Invalid content-type: null`；`application/json` + 允许 → 仍拒绝；`text/event-stream` 正常。
+
+**真机验证（同一 ChatGPT Plus 账号，0.0.11 debug 包）**：
+- 发 `hi`（GPT-6.3-Astra / OpenAI）：成功返回「嗨，兮曜。下午好呀。过来，抱一下。」（input 16.6K tokens / output 75 tokens / 8.0s）。
+- 发工具调用提示：模型调用 `get_time_info`（中间还按 OpenViking 插件提示做了 `/workspace/viking` shell 操作）并正确回复「It's 3:24:04 PM, Thursday, December 17, 2026 (China Standard Time, UTC+8).」——**账号模式下文本与工具调用均可用**（33.2s / 17.1K 输入 / 42 输出）。
+- 单测：`:ai:testDebugUnitTest` **278 tests / 0 failed**（含新增 4 例）。
+
+**仍需注意**：账号模式仍属非官方 Codex 路径（条款/风控风险）；本次只真机验证了 GPT-6.3-Astra 的文本+工具调用，token 自动刷新/401/退出撤销/429 限速未实测；`CodexAccountAPI` 日志里流结束/取消时可能打印一条无害的 `Codex stream failure: IOException`（流已成功完成，不影响结果）。
 
 ## 8. 删除提供商里的「推荐提供商」
 
@@ -329,7 +354,7 @@
 
 ## 本轮未验证 / 必须如实告知的限制
 
-1. **OpenAI 账号登录**：当前网络被 OpenAI 返回 `unsupported_country_region_territory`，**未完成真实登录/额度消耗验证**；且该接入是非官方 Codex 客户端路径，有条款与风控风险（详见 §7）。
+1. **OpenAI 账号登录**：用户已用自己的 ChatGPT Plus 账号真实登录，修复 `Invalid content-type: null` 后 **GPT-6.3-Astra 文本对话 + 工具调用已验证**；token 刷新/401/429/退出撤销/其他模型未实测；该接入是非官方 Codex 客户端路径，有条款与风控风险（详见 §7 与「0.0.11 修复」小节）。
 2. **DSH 兼容**只是 T0 导入/转换层：不执行 Cordis Host JS 与 Client UI，不支持 stdio MCP、`!!js`；`commands` 不是斜杠命令；商城是社区目录（DSH 无官方默认商店）。
 3. **MCP 新建/连接**、`create_plugin`、`create_mcp_server`、插件提示词对下一轮回答的实际影响未逐一真机验证（有单测/代码链路核对）。
 4. **文件夹「用其他应用打开」**在系统 Files 只打开首页（不直达目录）；文件打开已实测成功。
@@ -338,3 +363,13 @@
 7. **全局审批**：已验证 REVIEW_ALL 弹窗→批准→执行；ALLOW_ALL 未真机验证（单测覆盖）；in-flight 运行不热切换。
 8. **统计页**：账本最近 80 条全部展开，页面很长（功能正确，未做折叠/分页）。
 9. **Harness**：后台记忆整理仍有自己的小步数兜底（不是聊天主循环）；真机设备保留了旧自定义数值（256KB / 5 次 / 5 层），Auto 可一键解除。
+
+
+---
+
+## 0.0.11 发布（2026-12-17）
+
+- 版本：`versionCode 11` / `versionName 0.0.11`；发布变体走 `assembleRelease`（`com.airko.app.debug`，debug 签名，可覆盖升级；带 baseline profile）。
+- 提交：`main`（fast-forward 自 `feat/airko-v2-all`），tag `airko-0.0.11`；GitHub Release 附件：`Air-Ko-0.0.11-arm64.apk`。
+- 发布说明：本次 0.0.11 汇总两轮反馈（W0–W5 大改 + 真机反馈 + 第二批 9 项）+ ChatGPT 账号模式无法聊天的修复（`Invalid content-type: null`），详见本文件。
+- 最终验证（0.0.11 构建）：`:ai:testDebugUnitTest` **278 / 0 failed**；`:app:testDebugUnitTest` **677 / 0 failed / 10 skipped**；`:workspace:testDebugUnitTest` **52 / 0 failed / 14 skipped**；`:app:assembleRelease -x :web:buildWebUi -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease` BUILD SUCCESSFUL（lintVital 因本机连 Google Maven 超时会卡住，发布构建跳过该网络 lint 任务；release APK 已装回真机验证：versionName 0.0.11 / versionCode 11、启动正常）。
