@@ -1,11 +1,15 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
+import kotlin.uuid.Uuid
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.agentcontrol.AgentControlHub
 import me.rerere.rikkahub.agentcontrol.AgentControlService
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.plugin.PluginManager
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.device.DeviceControlSessionGuard
 import me.rerere.rikkahub.font.FontTools
 import me.rerere.rikkahub.virtualscreen.VirtualScreenTools
@@ -43,6 +47,9 @@ class LocalTools(
     private val eventBus: AppEventBus,
     private val ttsManager: TTSManager,
     private val settingsStore: SettingsStore,
+    private val skillManager: SkillManager,
+    private val pluginManager: PluginManager,
+    private val conversationRepository: ConversationRepository,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -68,10 +75,25 @@ class LocalTools(
 
     private val fontTools by lazy { FontTools(context, settingsStore) }
 
+    /**
+     * 聊天内创建 Skill / 插件 / MCP 的作者工具（始终可用，强制审批）。
+     * 它们不是普通「本地工具选项」，不需要用户在 Assistant 设置里逐项开启。
+     */
+    private val extensionAuthoringTools by lazy {
+        ExtensionAuthoringTools(
+            context = context,
+            settingsStore = settingsStore,
+            skillManager = skillManager,
+            pluginManager = pluginManager,
+            conversationRepository = conversationRepository,
+        )
+    }
+
     fun getTools(
         options: List<LocalToolOption>,
         autoApprove: Boolean = false,
         conversationId: String? = null,
+        assistantId: Uuid? = null,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -152,6 +174,10 @@ class LocalTools(
         if (settingsStore.settingsFlow.value.fontLibrary.isNotEmpty() || settingsStore.settingsFlow.value.languageNotes.isNotEmpty()) {
             tools.addAll(fontTools.getTools())
         }
+        // 扩展作者工具：始终注入（带强制审批），让「帮我把这套流程做成技能/插件」在任意对话可用。
+        // conversationId 是字符串（旧接口），转成 Uuid 以便把新技能/ MCP 立即挂到当前会话。
+        val conversationUuid = conversationId?.let { id -> runCatching { Uuid.parse(id) }.getOrNull() }
+        tools.addAll(extensionAuthoringTools.getTools(assistantId = assistantId, conversationId = conversationUuid))
         return tools.map { it.applyLocalToolApproval(autoApprove) }
     }
 }

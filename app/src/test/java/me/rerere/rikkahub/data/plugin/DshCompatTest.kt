@@ -69,6 +69,37 @@ class DshCompatTest {
     }
 
     @Test
+    fun `whenToUse is parsed from real dsh frontmatter`() {
+        val md = """
+            ---
+            name: weekly-review
+            description: Review the week
+            whenToUse: When the user asks for a weekly review
+            ---
+
+            Body text
+        """.trimIndent()
+        val pack = DshCompat.parseSkillMarkdown(md, "SKILL.md").getOrThrow()
+        assertEquals("When the user asks for a weekly review", pack.whenToUse)
+        assertEquals("Body text", pack.prompt)
+        assertTrue(DshCompat.isDshSkillName("weekly-review"))
+        assertFalse(DshCompat.isDshSkillName("Weekly Review"))
+    }
+
+    @Test
+    fun `compat matrix covers runnable converted and unsupported layers`() {
+        val levels = DshCompat.compatMatrix.map { it.level }.toSet()
+        assertEquals(
+            setOf(DshCompat.Level.SUPPORTED, DshCompat.Level.CONVERTED, DshCompat.Level.UNSUPPORTED),
+            levels,
+        )
+        assertTrue(DshCompat.compatMatrix.any { it.id == "skill-md" && it.level == DshCompat.Level.SUPPORTED })
+        assertTrue(DshCompat.compatMatrix.any { it.id == "host-js" && it.level == DshCompat.Level.UNSUPPORTED })
+        assertTrue(DshCompat.compatMatrix.any { it.id == "client-ui" && it.level == DshCompat.Level.UNSUPPORTED })
+        assertTrue(DshCompat.compatMatrix.any { it.id == "bundle-mcp" && it.level == DshCompat.Level.CONVERTED })
+    }
+
+    @Test
     fun `stable id is deterministic and includes source hash`() {
         val a = DshCompat.SkillPack("My Skill", "", "x", "SKILL.md")
         assertEquals(DshCompat.stableId(a), DshCompat.stableId(a.copy(prompt = "changed")))

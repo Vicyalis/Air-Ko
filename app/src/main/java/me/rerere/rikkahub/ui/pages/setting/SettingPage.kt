@@ -42,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.AiMagic
@@ -65,14 +67,17 @@ import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.isNotConfigured
+import me.rerere.rikkahub.data.security.GlobalApprovalPolicy
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -90,6 +95,11 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var approvalMode by remember { mutableStateOf(GlobalApprovalPolicy.mode(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        approvalMode = GlobalApprovalPolicy.mode(context)
+    }
 
     Scaffold(
         topBar = {
@@ -123,6 +133,26 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 item {
                     ProviderConfigWarningCard(
                         onClick = { navController.navigate(Screen.SettingProvider) }
+                    )
+                }
+            }
+
+            item("permissions") {
+                val containerColor = MaterialTheme.colorScheme.secondaryContainer
+                val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                CardGroup(
+                    title = { Text("权限与审查") },
+                ) {
+                    item(
+                        onClick = { navController.navigate(Screen.Permissions) },
+                        leadingContent = {
+                            CardGroupIcon(HugeIcons.Shield01, containerColor = containerColor, contentColor = contentColor)
+                        },
+                        supportingContent = {
+                            Text("权限与全局审批策略")
+                        },
+                        headlineContent = { Text("权限中心") },
+                        trailingContent = { CardGroupValue(approvalMode.label) },
                     )
                 }
             }
@@ -201,12 +231,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         leadingContent = { CardGroupIcon(HugeIcons.Folder01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.extensions_page_workspace_desc)) },
                         headlineContent = { Text(stringResource(R.string.extensions_page_workspace)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingMcp) },
-                        leadingContent = { CardGroupIcon(HugeIcons.McpServer, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_mcp_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_mcp)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Plugins) },

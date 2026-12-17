@@ -19,9 +19,11 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.workspace.ProotRuntimeLibraries
 import me.rerere.workspace.RootfsPatchOptions
 import me.rerere.workspace.RootfsPatcher
+import me.rerere.workspace.WorkspaceBindMount
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceProcessControl
 import me.rerere.workspace.WorkspaceRuntimeBinds
+import me.rerere.workspace.WorkspaceRuntimeLayout
 import java.io.File
 
 /**
@@ -49,24 +51,21 @@ internal fun TerminalSession.finishIfRunningSafely() {
     WorkspaceProcessControl.terminatePid(pid)
 }
 
-internal fun createWorkspaceTerminalSession(
-    context: Context,
-    root: String,
-    client: TerminalSessionClient,
-    shellCompatibilityMode: Boolean,
-): TerminalSession {
-    val appContext = context.applicationContext
-    val workspaceDir = File(File(appContext.filesDir, "workspaces"), root)
-    val filesDir = File(workspaceDir, "files")
-    val linuxDir = File(workspaceDir, "linux")
-    val tempDir = File(workspaceDir, "tmp")
-    val skillsDir = File(appContext.filesDir, FileFolders.SKILLS).apply { mkdirs() }
-    val builtinSkillsDir = File(appContext.filesDir, FileFolders.BUILTIN_SKILLS).apply { mkdirs() }
-    val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
-    val proot = File(nativeLibraryDir, "libproot_exec.so")
-    val loader = File(nativeLibraryDir, "libproot_loader.so")
-    val shell = WorkspaceManager.rootfsShell(linuxDir)
-
+/**
+ * 构造常驻终端 / AI 会话的 proot 参数（`/usr/bin/env ... shell` 之前的部分）。
+ *
+ * `/workspace` 绑定的是 [filesDir] 当前的真实文件区：未配置共享目录时是 App 私有
+ * `files/`，配置 Android 共享目录后是共享目录本身（BIND / SYMLINK 均如此）。
+ * 抽成纯函数便于单测，避免以后又把私有 `files/` 写死进 proot 参数。
+ */
+internal fun buildWorkspaceSessionProotArgs(
+    filesDir: File,
+    workspaceDir: File,
+    linuxDir: File,
+    bindMounts: List<WorkspaceBindMount>,
+    runtimeMounts: List<WorkspaceBindMount>,
+    shell: String,
+): List<String> {
     val args = mutableListOf(
         "--root-id",
         "--link2symlink",
@@ -81,11 +80,15 @@ internal fun createWorkspaceTerminalSession(
         // 绝对路径挂回 guest，dpkg 解包硬链接（perl-base 升级等）才不会 ENOENT。
         "-b",
         "${workspaceDir.absolutePath}:${workspaceDir.absolutePath}",
-        "-b",
-        "${skillsDir.absolutePath}:$SKILLS_DIR",
-        "-b",
-        "${builtinSkillsDir.absolutePath}:$BUILTIN_SKILLS_DIR",
     )
+    // 与一次性 ProotShellRunner 共用同一份 bindMounts（skills / builtin_skills /
+    // tool_outputs / upload），避免常驻会话少挂目录。
+    bindMounts.forEach { mount ->
+        if (mount.source.exists()) {
+            args += "-b"
+            args += "${mount.source.absolutePath}:${mount.target.trimEnd('/')}"
+        }
+    }
     listOf("/dev", "/proc", "/sys").forEach { path ->
         if (File(path).exists()) {
             args += "-b"
@@ -93,8 +96,7 @@ internal fun createWorkspaceTerminalSession(
         }
     }
     // socket 目录重挂到 App cache 短路径 (AF_UNIX sun_path 108 上限), 必须在 /dev 之后
-    val runtimeDir = WorkspaceRuntimeBinds.runtimeDir(appContext.cacheDir, root)
-    WorkspaceRuntimeBinds.mounts(runtimeDir, linuxDir).forEach { mount ->
+    runtimeMounts.forEach { mount ->
         args += "-b"
         args += "${mount.source.absolutePath}:${mount.target.trimEnd('/')}"
     }
@@ -109,6 +111,39 @@ internal fun createWorkspaceTerminalSession(
         "USER=root",
         "SHELL=$shell",
         shell,
+    )
+    return args
+}
+
+internal fun createWorkspaceTerminalSession(
+    context: Context,
+    root: String,
+    client: TerminalSessionClient,
+    shellCompatibilityMode: Boolean,
+    layout: WorkspaceRuntimeLayout,
+): TerminalSession {
+    val appContext = context.applicationContext
+    val workspaceDir = File(File(appContext.filesDir, "workspaces"), root)
+    val linuxDir = File(workspaceDir, "linux")
+    val tempDir = File(workspaceDir, "tmp")
+    val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
+    val proot = File(nativeLibraryDir, "libproot_exec.so")
+    val loader = File(nativeLibraryDir, "libproot_loader.so")
+    val shell = WorkspaceManager.rootfsShell(linuxDir)
+
+    // /workspace 必须绑定当前真实文件区（可能已挂载 Android 共享目录），不能写死
+    // App 私有 files 目录，否则 AI/终端常驻会话看不到共享目录里的文件。
+    val filesDir = layout.filesDir.apply { mkdirs() }
+    val runtimeDir = WorkspaceRuntimeBinds.runtimeDir(appContext.cacheDir, root)
+    val runtimeMounts = WorkspaceRuntimeBinds.mounts(runtimeDir, linuxDir)
+
+    val args = buildWorkspaceSessionProotArgs(
+        filesDir = filesDir,
+        workspaceDir = workspaceDir,
+        linuxDir = linuxDir,
+        bindMounts = layout.bindMounts,
+        runtimeMounts = runtimeMounts,
+        shell = shell,
     )
 
     val env = mutableListOf(
@@ -150,7 +185,8 @@ internal fun prepareWorkspaceTerminalSession(context: Context, root: String) {
     val appContext = context.applicationContext
     val workspaceDir = File(File(appContext.filesDir, "workspaces"), root)
     val linuxDir = File(workspaceDir, "linux")
-    File(workspaceDir, "files").mkdirs()
+    // 不再预建私有 files/：/workspace 的真实落点由 WorkspaceRuntimeLayout 决定（可能是共享目录），
+    // 创建会话时会 mkdirs 解析后的目录，避免 BIND 模式残留一个误导性的私有空目录。
     File(workspaceDir, "tmp").mkdirs()
     File(appContext.filesDir, FileFolders.SKILLS).mkdirs()
     RootfsPatcher().patch(
@@ -384,8 +420,6 @@ private const val DEFAULT_TERMINAL_COLUMNS = 80
 private const val DEFAULT_TERMINAL_ROWS = 24
 
 private const val WORKSPACE_DIR = "/workspace"
-private const val SKILLS_DIR = "/skills"
-private const val BUILTIN_SKILLS_DIR = "/builtin_skills"
 
 // 一个 URL 最多还原跨越的软换行行数(向上/向下各算), 足够覆盖任意真实 URL
 private const val URL_MAX_WRAP_ROWS = 50

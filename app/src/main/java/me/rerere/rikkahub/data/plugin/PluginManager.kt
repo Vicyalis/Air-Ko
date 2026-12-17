@@ -46,6 +46,27 @@ data class PluginManifest(
     val prompt: String = "",
     /** 插件依赖 Harness 调参模式时置 true，仅在界面上标记，不改变注入行为 */
     val minHarness: Boolean = false,
+    /**
+     * 来源/类型标记。旧插件文件没有这些字段，默认值保证向后兼容：
+     * - `prompt`：用户手工或 URL 安装的普通提示词包
+     * - `dsh-skill` / `dsh-prompt` / `dsh-bundle`：DSH 兼容导入器生成的插件
+     * - `skill-bridge`：由 Air-Ko 技能转换来的提示词插件
+     * - `store`：内置移植版商店条目
+     */
+    val kind: String = "prompt",
+    /** 人类可读的来源说明，例如 `file:SKILL.md`、`store:deepseek-archify`、URL */
+    val source: String = "",
+    /** 来源链接（仓库/主页），仅用于详情展示与打开浏览器 */
+    val sourceUrl: String = "",
+    val tags: List<String> = emptyList(),
+    /** 随插件一起安装的 Air-Ko 技能名（来自 DSH 包内 SKILL.md） */
+    val skills: List<String> = emptyList(),
+    /** 随插件一起转换为提示词片段的 `commands/<name>.md` 名称 */
+    val commands: List<String> = emptyList(),
+    /** 随插件一起写入 MCP 设置的 server 名称 */
+    val mcpServers: List<String> = emptyList(),
+    val license: String = "",
+    val importedAt: Long = 0L,
 )
 
 /** 已安装插件 + 它在设置里的启用状态。 */
@@ -136,6 +157,32 @@ private fun PluginManifest.validated(): PluginManifest {
         }
     }
     val trimmedPrompt = prompt.trim()
+    val trimmedKind = kind.trim().ifEmpty { "prompt" }
+    if (trimmedKind.length > 32 || !Regex("^[A-Za-z0-9_-]+$").matches(trimmedKind)) {
+        throw PluginException(PluginErrorReason.INVALID_MANIFEST, "kind must be a short ASCII token")
+    }
+    val trimmedSource = source.trim()
+    if (trimmedSource.length > 512) {
+        throw PluginException(PluginErrorReason.INVALID_MANIFEST, "source is too long")
+    }
+    val trimmedSourceUrl = sourceUrl.trim()
+    if (trimmedSourceUrl.length > MAX_HOMEPAGE_LENGTH) {
+        throw PluginException(PluginErrorReason.INVALID_MANIFEST, "sourceUrl is too long")
+    }
+    if (trimmedSourceUrl.isNotEmpty()) {
+        val url = trimmedSourceUrl.toHttpUrlOrNull()
+        if (url == null || (url.scheme != "http" && url.scheme != "https")) {
+            throw PluginException(PluginErrorReason.INVALID_MANIFEST, "sourceUrl must be an http(s) URL")
+        }
+    }
+    fun cleanList(values: List<String>, maxItems: Int, maxLength: Int): List<String> =
+        values.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(maxItems)
+            .map { if (it.length > maxLength) it.take(maxLength) else it }
+    val trimmedLicense = license.trim().take(80)
+    val trimmedTags = cleanList(tags, 12, 32)
+    val trimmedSkills = cleanList(skills, 64, 64)
+    val trimmedCommands = cleanList(commands, 64, 64)
+    val trimmedMcpServers = cleanList(mcpServers, 32, 64)
     return copy(
         id = trimmedId,
         name = trimmedName,
@@ -144,6 +191,15 @@ private fun PluginManifest.validated(): PluginManifest {
         author = trimmedAuthor,
         homepage = trimmedHomepage,
         prompt = trimmedPrompt,
+        kind = trimmedKind,
+        source = trimmedSource,
+        sourceUrl = trimmedSourceUrl,
+        tags = trimmedTags,
+        skills = trimmedSkills,
+        commands = trimmedCommands,
+        mcpServers = trimmedMcpServers,
+        license = trimmedLicense,
+        importedAt = importedAt.coerceAtLeast(0L),
     )
 }
 

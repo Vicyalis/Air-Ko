@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransformsIncremental
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.HarnessSetting
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -102,6 +103,19 @@ private const val MAX_PROVIDER_RETRY_DELAY_MS = 30_000L
 
 private const val MAX_RETRY_AFTER_MS = 60_000L
 
+/**
+ * 解析本次生成的工具循环步数上限：
+ * - Harness 里用户显式设置的数字优先（Auto 时 [HarnessSetting.maxStepsLimit] 为 null）；
+ * - 否则使用调用方传入的兜底上限（例如记忆整理内部的 32）；
+ * - 仍为 0/负数则返回 null = Auto，不设内建上限。
+ */
+internal fun resolveMaxSteps(harness: HarnessSetting, callerMaxSteps: Int): Int? =
+    harness.maxStepsLimit ?: callerMaxSteps.takeIf { it > 0 }
+
+/** 数字步数上限的停止判定；[maxSteps] 为 null 表示 Auto（永不因步数停止）。 */
+internal fun stepLimitReached(stepIndex: Int, maxSteps: Int?): Boolean =
+    maxSteps != null && stepIndex >= maxSteps
+
 private class StreamChunkHandlingException(cause: Throwable) : RuntimeException(cause)
 
 @Serializable
@@ -126,7 +140,9 @@ class GenerationLoop(
         assistant: Assistant,
         memories: List<MemoryFile>? = null,
         tools: List<Tool> = emptyList(),
-        maxSteps: Int = 32,
+        // 调用方默认不设步数上限；只有显式传入正数（如记忆整理的内部兜底）才会作为上限。
+        // 用户 Harness 里显式设置的数字优先（Auto = 0/-1 时走这里的兜底 / 无上限）。
+        maxSteps: Int = 0,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         conversationSystemPrompt: String? = null,
         conversationId: Uuid? = null,
@@ -142,18 +158,13 @@ class GenerationLoop(
         val providerImpl = providerManager.getProviderByType(provider)
 
         val harness = settings.harness
-        // W3：不再有内建步数/工具调用数硬上限（DSH 式）。循环只在真实结束、用户停止、
-        // 等待审批或显式资源条件（上下文预算/并发阀门）时退出；maxSteps 参数仅为兼容保留。
-        val toolOutputLimit = if (harness.customEnabled) {
-            harness.toolOutputKb.coerceIn(4, 256) * 1024
-        } else {
-            MAX_TOOL_OUTPUT_CHARS
-        }
-        val maxRetries = if (harness.customEnabled) {
-            harness.networkRetries.coerceIn(0, 5)
-        } else {
-            MAX_PROVIDER_NETWORK_RETRIES
-        }
+        // 步数上限：用户显式数字 > 调用方兜底 > Auto（不设上限，保持 W3 的 DSH 式无内建上限）。
+        // 旧版 customEnabled 总开关已废弃，以下所有项始终生效。
+        val effectiveMaxSteps: Int? = resolveMaxSteps(harness, maxSteps)
+        // null = Auto（不截断）；数字 = KB 上限（不再夹 4..256）。
+        val toolOutputLimit: Int? = harness.toolOutputLimitChars
+        // Auto 走内置默认 3 次；数字不夹 5。
+        val maxRetries: Int = harness.effectiveNetworkRetries
 
         var messages: List<UIMessage> = messages
         // 上一次发射给 UI 的视觉结果：流式期间历史部分的视觉转换结果不变，只重算最后一条
@@ -187,9 +198,19 @@ class GenerationLoop(
                 if (vd.phase == VirtualDisplayPhase.RUNNING) {
                     appendLine()
                     appendLine("## 后台虚拟屏正在运行（Air-Ko 虚拟屏）")
-                    appendLine("当前虚拟屏应用：${vd.appLabel ?: vd.packageName}；像素尺寸 ${vd.metrics?.width}×${vd.metrics?.height}。")
-                    appendLine("用户的手机主屏在别处，可能正在做别的事。要操作这个应用，请优先使用 virtual_screen_* 工具（open/screenshot/tap/swipe/long_press/type/key/wait/close）：它们只作用于后台虚拟屏，不会打断主屏。")
-                    appendLine("用 virtual_screen_screenshot 看画面；坐标是虚拟屏像素（screen_width/screen_height）。完成任务后调用 virtual_screen_close 释放虚拟屏；不能用 device_* 访问虚拟屏。")
+                    val sessions = vd.sessions
+                    if (sessions.size > 1) {
+                        appendLine("同时有 ${sessions.size} 个虚拟屏（最多 ${vd.maxSessions} 个）；当前屏 displayId=${vd.displayId}。")
+                        appendLine("各屏：" + sessions.joinToString("；") { s ->
+                            "screen_id=${s.displayId} ${s.appLabel ?: s.packageName} ${s.metrics.width}×${s.metrics.height}" +
+                                (if (s.displayId == vd.displayId) "（当前）" else "")
+                        } + "。")
+                        appendLine("要操作指定屏，给 virtual_screen_* 工具传 screen_id（不传则作用于当前屏）；用 virtual_screen_list 查看全部会话，用 virtual_screen_open 新开一屏。")
+                    } else {
+                        appendLine("当前虚拟屏应用：${vd.appLabel ?: vd.packageName}；screen_id=${vd.displayId}；像素尺寸 ${vd.metrics?.width}×${vd.metrics?.height}。需要时可用 virtual_screen_open 再开第二块虚拟屏（上限 ${vd.maxSessions}）。")
+                    }
+                    appendLine("用户的手机主屏在别处，可能正在做别的事。要操作虚拟屏里的应用，请优先使用 virtual_screen_* 工具（open/screenshot/tap/swipe/long_press/type/key/wait/close）：它们只作用于后台虚拟屏，不会打断主屏。")
+                    appendLine("用 virtual_screen_screenshot 看画面；坐标是目标屏的虚拟屏像素（screen_width/screen_height）。screen_id 可省略（=当前屏）。完成任务后调用 virtual_screen_close 释放当前屏（all=true 全部释放）；不能用 device_* 操作虚拟屏。")
                 }
             }
         } else {
@@ -211,6 +232,11 @@ class GenerationLoop(
 
         var stepIndex = 0
         while (true) {
+            // 数字步数上限（Auto 时 effectiveMaxSteps == null，永不触发）：每轮 = 一次模型生成 + 工具批执行。
+            if (stepLimitReached(stepIndex, effectiveMaxSteps)) {
+                Log.i(TAG, "generateText: reached maxSteps limit ($effectiveMaxSteps), stopping tool loop")
+                break
+            }
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
 
             // 最后一个 assistant 消息里若还有未执行工具（等审批 / 已审批待恢复），跳过模型生成，
@@ -487,15 +513,11 @@ class GenerationLoop(
             processingStatus = processingStatus,
             workspaceCwd = workspaceCwd,
         )
-        // token 预算：探针用模型 contextLength，给输出和系统提示留 20%+1024 余量；
-        // 自定义 harness 可直接指定硬上限。预算裁剪与条数裁剪叠加，先条数后 token。
+        // token 预算：Auto 用模型 contextLength 自动推导（给输出和系统提示留 20%+1024 余量）；
+        // 显式数字直接使用（仅保证最低 256），不再夹取到 model.contextLength。预算裁剪与条数裁剪叠加。
         val harness = settings.harness
         val autoBudget = model.contextLength * 4 / 5 - (assistant.maxTokens ?: 0) - 1024
-        val tokenBudget = if (harness.customEnabled && harness.contextTokenBudget > 0) {
-            harness.contextTokenBudget.coerceIn(1024, model.contextLength)
-        } else {
-            autoBudget.coerceAtLeast(1024)
-        }
+        val tokenBudget = harness.contextBudgetOverride ?: autoBudget.coerceAtLeast(1024)
         // system（人设/记忆/工具提示/插件/注入）与 checkpoint 永不参与裁剪：
         // 先扣除 system 的估算 token，剩余预算只裁普通历史，避免一触发预算就把 system 整条丢掉。
         val systemTokens = transformedMessages
@@ -517,11 +539,7 @@ class GenerationLoop(
         }
 
         var messages: List<UIMessage> = messages
-        val retryLimit = if (settings.harness.customEnabled) {
-            settings.harness.networkRetries.coerceIn(0, 5)
-        } else {
-            MAX_PROVIDER_NETWORK_RETRIES
-        }
+        val retryLimit = settings.harness.effectiveNetworkRetries
         val params = TextGenerationParams(
             model = model,
             temperature = assistant.temperature,
@@ -720,8 +738,10 @@ class GenerationLoop(
         tool: UIMessagePart.Tool,
         output: List<UIMessagePart>,
         hasShellAccess: Boolean,
-        limitChars: Int = MAX_TOOL_OUTPUT_CHARS,
+        limitChars: Int? = MAX_TOOL_OUTPUT_CHARS,
     ): List<UIMessagePart> {
+        // Auto（null）= 不截断，直接把完整结果交还给模型。
+        if (limitChars == null) return output
         if (tool.toolName in TOOLS_WITHOUT_OUTPUT_TRUNCATION) return output
 
         val toolCallId = tool.toolCallId
@@ -791,8 +811,9 @@ class GenerationLoop(
         depth: Int,
     ): List<Tool> {
         if (tools.none { it.name in SubagentTools.NAMES }) return tools
-        val maxDepth = settings.harness.subagentMaxDepth.coerceIn(0, 8)
-        val maxActive = settings.harness.subagentMaxActive.coerceIn(0, 32)
+        // Auto 解析为 DSH 默认 1 层 / 8 个；0 = 禁止；数字不再硬卡 8 / 32。
+        val maxDepth = settings.harness.effectiveSubagentMaxDepth
+        val maxActive = settings.harness.effectiveSubagentMaxActive
 
         suspend fun runChild(task: String, title: String): String =
             runSubagentGeneration(
@@ -811,7 +832,9 @@ class GenerationLoop(
         return tools.map { tool ->
             when (tool.name) {
                 SubagentTools.SPAWN -> tool.copy(
-                    needsApproval = { false },
+                    // 保留传入工具的 needsApproval：ChatToolFactory / GlobalApprovalPolicy 的
+                    // “全部审查/全部放行”覆盖必须对 subagent_spawn 同样生效；这里不能再无条件抹成 false。
+                    // 子智能体自身不能审批——子级调用若需审批会在下方 approvalTools 里被标为 Denied。
                     execute = spawn@{ args ->
                         val params = args.jsonObject
                         val task = params["task"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -821,7 +844,7 @@ class GenerationLoop(
                         if (depth >= maxDepth) {
                             return@spawn listOf(
                                 UIMessagePart.Text(
-                                    """{"ok":false,"error":"subagent depth limit reached (current=$depth, max=$maxDepth); handle the task yourself or ask the user to raise Settings -> Agent Lab -> subagent max depth"}"""
+                                    """{"ok":false,"error":"subagent depth limit reached (current=$depth, max=$maxDepth); handle the task yourself or ask the user to raise Settings -> Harness -> subagent max depth"}"""
                                 )
                             )
                         }

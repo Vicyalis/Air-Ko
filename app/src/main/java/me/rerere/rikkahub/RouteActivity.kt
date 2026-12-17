@@ -129,6 +129,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
 import me.rerere.rikkahub.ui.pages.setting.ProactiveSettingsPage
+import me.rerere.rikkahub.ui.pages.setting.PermissionsPage
 import me.rerere.rikkahub.ui.pages.setting.VirtualScreenSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesGeneralPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNetworkPage
@@ -496,6 +497,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingPage()
                             }
 
+                            entry<Screen.Permissions> {
+                                PermissionsPage()
+                            }
+
                             entry<Screen.Backup> {
                                 BackupPage()
                             }
@@ -809,6 +814,10 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Setting : Screen
+
+    /** 权限与审查：集中查看 / 跳转所有系统权限，并设置全局工具审批策略 */
+    @Serializable
+    data object Permissions : Screen
 
     @Serializable
     data object Backup : Screen

@@ -872,6 +872,8 @@
   <string name="linux_storage_page_uploaded">Uploaded %1$d file(s)</string>
   <string name="linux_storage_page_up">Up</string>
   <string name="linux_storage_page_folder">Folder</string>
+  <string name="linux_storage_page_open_with">Open with another app</string>
+  <string name="linux_storage_page_open_with_failed">No app can open %1$s</string>
   <string name="linux_storage_shared_dir_title">Choose shared directory</string>
   <string name="linux_storage_shared_dir_desc">Pick a real Android folder as this workspace\'s files area. Existing files are migrated. Direct bind mount requires All files access.</string>
   <string name="linux_storage_shared_dir_not_set">No directory selected</string>

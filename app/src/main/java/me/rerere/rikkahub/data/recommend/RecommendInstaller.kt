@@ -23,6 +23,8 @@ import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.data.ai.mcp.uniqueMcpServerName
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.plugin.DshBundleInstaller
+import me.rerere.rikkahub.data.plugin.DshBundleParser
 import me.rerere.rikkahub.data.plugin.PluginManager
 import me.rerere.rikkahub.data.plugin.PluginManifest
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
@@ -449,71 +451,34 @@ class RecommendInstaller(
         steps += "包内 ${extracted.fileCount} 个文件，识别到 ${extracted.skills.size} 个技能"
         extracted.notes.take(4).forEach { steps += it }
 
-        // 3. 技能包：每个 SKILL.md 单独落盘，保留脚本/参考资料等附属文件。
-        if (extracted.skills.isNotEmpty()) {
-            val installedNames = mutableListOf<String>()
-            extracted.skills.forEach { bundle ->
-                val saved = skillManager.saveSkillFileBytesAtomically(bundle.name, bundle.files)
-                if (saved) {
-                    installedNames += bundle.name
-                    steps += "已安装技能「${bundle.name}」（${bundle.files.size} 个文件）"
-                } else {
-                    steps += "技能「${bundle.name}」写入失败，已跳过"
-                }
-            }
-            if (installedNames.isNotEmpty()) {
-                val preview = installedNames.take(6).joinToString("、")
-                val more = if (installedNames.size > 6) " 等 ${installedNames.size} 个" else ""
-                return RecommendInstallResult(
-                    success = true,
-                    message = "已安装 DSH 技能：$preview$more（可在技能页启用）",
-                    steps = steps,
-                    identity = entry.identity,
-                )
-            }
-            steps += "所有技能都写入失败；继续尝试提示词安装"
-        }
-
-        // 4. 提示词包：只有 INSTRUCTIONS.md / FOR-AI.md 等明确指令文件时，安装成 Air-Ko 插件。
-        val prompt = extracted.prompt
-        if (prompt != null) {
-            val homepage = entry.dshHomepage.ifBlank { entry.dshRepository }
-                .takeIf { isHttpUrl(it) }
-                .orEmpty()
-            val manifest = PluginManifest(
-                id = dshPluginId(entry),
-                name = entry.name.take(120),
-                version = entry.version.take(32).ifBlank { "1.0.0" },
-                description = entry.description.take(1_000),
-                author = entry.author.take(120),
-                homepage = homepage.take(2_048),
-                prompt = prompt,
+        // 3. 统一走 DSH 兼容导入器：SKILL.md → 技能（启用），commands/prompts/INSTRUCTIONS → 提示词插件，
+        //    cordis.patch.yml 里的 streamable-http MCP 行 → Air-Ko MCP 设置；Host/Client JS 不执行。
+        //    规则与「DSH 兼容」页面/本地导入完全一致，商店里带 MCP 声明的包也能真正装进来。
+        val bundle = DshBundleParser.parse(files)
+        val report = DshBundleInstaller(
+            pluginManager = pluginManager,
+            skillManager = skillManager,
+            settingsStore = settingsStore,
+        ).installBundle(bundle, entry.id)
+        steps += report.steps
+        if (report.success) {
+            return RecommendInstallResult(
+                success = true,
+                message = report.message,
+                steps = steps,
+                identity = entry.identity,
             )
-            val json = JsonInstant.encodeToString(PluginManifest.serializer(), manifest)
-            val result = pluginManager.installFromJson(json)
-            val installed = result.getOrNull()
-            if (installed != null) {
-                steps += "已从 ${extracted.promptFile ?: "指令文件"} 安装插件并自动启用"
-                return RecommendInstallResult(
-                    success = true,
-                    message = "DSH 插件「${entry.name}」的指令已安装为 Air-Ko 插件并启用",
-                    steps = steps,
-                    identity = entry.identity,
-                )
-            }
-            steps += "提示词插件写入失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
         }
 
-        // 5. 纯 Cordis/Node 插件：如实失败，不伪造“已安装”。
-        val runtimeHint = if (looksLikeCordisRuntime(files)) {
+        // 4. 纯 Cordis/Node 插件：如实失败，不伪造“已安装”。
+        val runtimeHint = if (bundle.hasHostCode || bundle.hasClientCode || looksLikeCordisRuntime(files)) {
             "该包包含 cordis.patch.yml / dsh 代码，属于需要 Node.js 运行时的 DSH 插件。"
         } else {
-            "该包没有 SKILL.md 或明确的指令文件。"
+            "该包没有 SKILL.md、指令文件或可用的 HTTP MCP 声明。"
         }
         return RecommendInstallResult(
             success = false,
-            message = "$runtimeHint Air-Ko 是 Android 原生客户端，无法执行 Cordis/Node 插件；" +
-                "你可以在 DSH 桌面端安装它，或打开详情页查看源码仓库。",
+            message = "$runtimeHint ${report.message}",
             steps = steps,
         )
     }

@@ -9,4 +9,10 @@
   <files-path
     name="upload"
     path="." />
+  <!-- 存储管理可以把 Android 共享目录挂成 /workspace；app 有所有文件访问权限时，
+       直接分享其中的真实文件（app 进程打开 FD，接收方无需存储权限），避免复制大文件。
+       仅对用户显式点“用其他应用打开”的文件生成 URI；provider 不导出。 -->
+  <external-path
+    name="external_storage"
+    path="." />
 </paths>

@@ -80,6 +80,16 @@ class WorkspaceManager(
     /** PRoot/终端使用真实目录，不把宿主 symlink 交给 proot 解析。 */
     fun shellFilesDir(root: String): File = sharedDirs[root]?.path ?: filesDir(root)
 
+    /**
+     * 当前工作区在宿主上的文件区布局，供常驻终端 / AI 会话创建 PRoot 参数。
+     *
+     * 与 [executeCommand] 使用同一份 [shellFilesDir] / [bindMounts]，避免常驻会话与一次性
+     * proot 各自解析共享目录而出现「AI 在 /workspace 看不到挂载目录」的漂移。
+     * 共享目录变化后调用方（WorkspaceTerminalSessionManager）必须丢弃旧会话。
+     */
+    fun runtimeLayout(root: String): WorkspaceRuntimeLayout =
+        WorkspaceRuntimeLayout(filesDir = shellFilesDir(root), bindMounts = bindMounts)
+
     private fun ensureSymlink(root: String, target: File): File? {
         val link = privateFilesDir(root)
         return runCatching {
@@ -445,4 +455,16 @@ class WorkspaceManager(
 data class RootfsLocation(
     val rootDir: File,
     val relativePath: String,
+)
+
+/**
+ * 常驻终端 / AI 会话创建 PRoot 时使用的宿主布局。
+ *
+ * [filesDir] 是 `/workspace` 在宿主机上的真实落点：未配置共享目录时是 App 私有
+ * `files/`；配置 Android 共享目录后（BIND / SYMLINK 都一样）是共享目录的真实路径。
+ * [bindMounts] 与一次性 [ProotShellRunner] 共用，避免两套挂载参数漂移。
+ */
+data class WorkspaceRuntimeLayout(
+    val filesDir: File,
+    val bindMounts: List<WorkspaceBindMount>,
 )

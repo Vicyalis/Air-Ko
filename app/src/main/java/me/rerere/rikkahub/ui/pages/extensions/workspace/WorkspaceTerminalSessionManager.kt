@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.service.WorkspaceTerminalService
+import me.rerere.workspace.WorkspaceRuntimeLayout
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -33,6 +34,13 @@ class WorkspaceTerminalSessionManager internal constructor(
     context: Context,
     private val appScope: AppScope,
     private val settingsStore: SettingsStore,
+    /**
+     * 工作区 `/workspace` 当前的宿主布局（共享目录启用后是共享目录真实路径）。
+     *
+     * 与 WorkspaceManager 共用同一真相源：常驻 AI / 用户终端 / 预热会话都用它生成 proot
+     * 挂载参数。共享目录切换后由 WorkspaceRepository 调 [closeWorkspace] 丢弃旧会话。
+     */
+    private val runtimeLayout: (String) -> WorkspaceRuntimeLayout,
 ) {
     private val appContext = context.applicationContext
     private val workspaceStates = MutableStateFlow<Map<String, WorkspaceTerminalTabsState>>(emptyMap())
@@ -99,14 +107,21 @@ class WorkspaceTerminalSessionManager internal constructor(
         root: String,
         shellCompatibilityMode: Boolean,
     ): TerminalSession? {
-        currentState(root).tabs
-            .firstOrNull { it.isAi && !it.finished }
-            ?.session
-            ?.takeIf { it.isAlive }
-            ?.let { return it }
-
+        val mountKey = runtimeLayout(root).filesDir.absolutePath
+        // 先清掉已退出的 AI 会话标签页，避免残留页面越积越多。
         updateState(root) { state ->
             state.copy(tabs = state.tabs.filterNot { it.isAi && it.finished })
+        }
+        val existing = currentState(root).tabs.firstOrNull { it.isAi }
+        if (existing != null) {
+            // 只复用「仍存活 且 /workspace 绑定与当前共享目录一致」的会话。
+            // 曾出现的真机问题：切换共享目录后旧会话的 `-b <旧 filesDir>:/workspace` 已固定，
+            // 继续复用会让 AI 在 /workspace 只看到旧私有目录/旧快照。
+            if (existing.mountKey == mountKey && existing.session.isAlive) return existing.session
+            discardAiSession(root)
+            updateState(root) { state ->
+                state.copy(tabs = state.tabs.filterNot { it.isAi && it.finished })
+            }
         }
         return createTab(
             root = root,
@@ -214,13 +229,20 @@ class WorkspaceTerminalSessionManager internal constructor(
         if (target <= 0) return
         if (currentState(root).readiness != WorkspaceTerminalReadiness.Ready) return
         if (root in prewarmJobs) return
+        // 本次预热统一使用当前布局；池里若还留着别的挂载布局(例如刚切完共享目录)就先丢掉，
+        // 既不能复用，也不能占着池位让新布局的会话预热不出来。
+        val layout = runtimeLayout(root)
+        val mountKey = layout.filesDir.absolutePath
+        pruneWarmSessions(root, mountKey)
 
         lateinit var job: Job
         job = appScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 while (true) {
                     val missing = synchronized(warmLock) {
-                        target - (warmSessions[root]?.count { it.shellCompatibilityMode == shellCompatibilityMode } ?: 0)
+                        target - (warmSessions[root]?.count {
+                            it.shellCompatibilityMode == shellCompatibilityMode && it.mountKey == mountKey
+                        } ?: 0)
                     }
                     if (missing <= 0) break
                     val client = WorkspaceTerminalSessionClient(context = appContext)
@@ -233,6 +255,7 @@ class WorkspaceTerminalSessionManager internal constructor(
                                 root = root,
                                 client = client,
                                 shellCompatibilityMode = shellCompatibilityMode,
+                                layout = layout,
                             )
                         }
                     }.onFailure { error ->
@@ -245,6 +268,7 @@ class WorkspaceTerminalSessionManager internal constructor(
                                     session = session,
                                     client = client,
                                     shellCompatibilityMode = shellCompatibilityMode,
+                                    mountKey = mountKey,
                                     createdAt = System.currentTimeMillis(),
                                 )
                             )
@@ -265,15 +289,19 @@ class WorkspaceTerminalSessionManager internal constructor(
      * 只认仍存活的会话(proot 可能已经自己退出), 顺手把过期项清出池位 —— 否则池位会被死会话占住,
      * 再也预热不出可用的会话。
      */
-    private fun claimWarmSession(root: String, shellCompatibilityMode: Boolean): WarmSession? {
+    private fun claimWarmSession(root: String, shellCompatibilityMode: Boolean, mountKey: String): WarmSession? {
         val dead = mutableListOf<WarmSession>()
         val claimed = synchronized(warmLock) {
             val queue = warmSessions[root] ?: return@synchronized null
             val index = queue.indexOfFirst {
-                it.shellCompatibilityMode == shellCompatibilityMode && it.session.isAlive
+                it.shellCompatibilityMode == shellCompatibilityMode &&
+                    it.mountKey == mountKey &&
+                    it.session.isAlive
             }
             if (index < 0) {
-                val stale = queue.filter { !it.session.isAlive || it.shellCompatibilityMode != shellCompatibilityMode }
+                val stale = queue.filter {
+                    !it.session.isAlive || it.shellCompatibilityMode != shellCompatibilityMode || it.mountKey != mountKey
+                }
                 queue.removeAll(stale)
                 dead += stale
                 if (queue.isEmpty()) warmSessions.remove(root)
@@ -286,6 +314,24 @@ class WorkspaceTerminalSessionManager internal constructor(
         // 关闭会话可能涉及杀进程, 放在锁外做
         dead.forEach { it.close() }
         return claimed
+    }
+
+    /** 丢掉热池里 `mountKey` 与当前布局不一致的会话(共享目录已切换), 防止复用旧挂载。 */
+    private fun pruneWarmSessions(root: String, mountKey: String) {
+        val stale = synchronized(warmLock) {
+            val queue = warmSessions[root]
+            if (queue == null) {
+                emptyList()
+            } else {
+                val removed = queue.filter { it.mountKey != mountKey }
+                if (removed.isNotEmpty()) {
+                    queue.removeAll(removed)
+                    if (queue.isEmpty()) warmSessions.remove(root)
+                }
+                removed
+            }
+        }
+        stale.forEach { it.close() }
     }
 
     /** 池里的空闲会话按设置超时回收: 预热只是缓存, 不该长期占住内存和 proot 进程 */
@@ -332,6 +378,8 @@ class WorkspaceTerminalSessionManager internal constructor(
         val session: TerminalSession,
         val client: WorkspaceTerminalSessionClient,
         val shellCompatibilityMode: Boolean,
+        /** 创建该会话时 /workspace 绑定的宿主目录; 与当前布局不一致就不能复用 */
+        val mountKey: String,
         val createdAt: Long,
     ) {
         fun close() = session.finishIfRunningSafely()
@@ -363,11 +411,14 @@ class WorkspaceTerminalSessionManager internal constructor(
         if (initialState.isCreating || (onlyIfEmpty && initialState.tabs.any { !it.isAi && !it.finished })) {
             return@withContext null
         }
+        // 本次会话使用的 /workspace 布局：共享目录启用后是共享目录真实路径，而不是私有 files/。
+        val layout = runtimeLayout(root)
+        val mountKey = layout.filesDir.absolutePath
         updateState(root) { it.copy(isCreating = true) }
 
         // 池里有预热好的会话就直接挂成标签页: 跳过 prepare 与 proot 冷启动
-        claimWarmSession(root, shellCompatibilityMode)?.let { warm ->
-            registerTab(root, warm.session, warm.client, isAi, select)
+        claimWarmSession(root, shellCompatibilityMode, mountKey)?.let { warm ->
+            registerTab(root, warm.session, warm.client, isAi, select, mountKey)
             // 池中会话创建时回调还没绑定, 这里补一次当前标题
             warm.client.onTitleUpdated(warm.session.title)
             prewarm(root, shellCompatibilityMode)
@@ -411,6 +462,7 @@ class WorkspaceTerminalSessionManager internal constructor(
                 root = root,
                 client = client,
                 shellCompatibilityMode = shellCompatibilityMode,
+                layout = layout,
             )
         }.onFailure { error ->
             Log.e(TAG, "Failed to create terminal for workspace $root", error)
@@ -421,7 +473,7 @@ class WorkspaceTerminalSessionManager internal constructor(
             return@withContext null
         }
 
-        registerTab(root, session, client, isAi, select)
+        registerTab(root, session, client, isAi, select, mountKey)
         // 顺手把池补满: 下一次开标签页、下一条 AI 命令就能直接命中
         prewarm(root, shellCompatibilityMode)
         session
@@ -438,6 +490,7 @@ class WorkspaceTerminalSessionManager internal constructor(
         client: WorkspaceTerminalSessionClient,
         isAi: Boolean,
         select: Boolean,
+        mountKey: String,
     ) {
         val tabId = nextTabId.getAndIncrement()
         val tabNumber = currentState(root).nextTabNumber
@@ -449,6 +502,7 @@ class WorkspaceTerminalSessionManager internal constructor(
             session = session,
             client = client,
             isAi = isAi,
+            mountKey = mountKey,
         )
         updateState(root) { state ->
             state.copy(
@@ -524,6 +578,8 @@ internal data class WorkspaceTerminalTab(
     val finished: Boolean = false,
     /** AI 命令专用会话；用户自己的标签页为 false。参见 [WorkspaceResidentShellRunner]。 */
     val isAi: Boolean = false,
+    /** 创建该会话时 `/workspace` 绑定的宿主目录（绝对路径），用于识别共享目录切换后的陈旧会话。 */
+    val mountKey: String = "",
 )
 
 internal enum class WorkspaceTerminalReadiness {

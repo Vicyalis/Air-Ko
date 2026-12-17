@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import kotlinx.serialization.encodeToString
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -21,8 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,16 +63,24 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.hugeicons.stroke.Puzzle
+import me.rerere.rikkahub.data.plugin.PluginManager
+import me.rerere.rikkahub.data.plugin.PluginManifest
+import me.rerere.rikkahub.data.plugin.buildSkillBridgeManifest
+import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 @Composable
 fun SkillDetailPage(skillName: String) {
@@ -79,6 +91,10 @@ fun SkillDetailPage(skillName: String) {
     val readOnly by vm.readOnly.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    val pluginManager: PluginManager = koinInject()
+    val skillManager: SkillManager = koinInject()
+    var convertingToPlugin by remember { mutableStateOf(false) }
 
     var editingFile by remember { mutableStateOf<SkillFile?>(null) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -100,6 +116,42 @@ fun SkillDetailPage(skillName: String) {
             LargeFlexibleTopAppBar(
                 title = { Text(skillName) },
                 navigationIcon = { BackButton() },
+                actions = {
+                    IconButton(
+                        enabled = !convertingToPlugin,
+                        onClick = {
+                            convertingToPlugin = true
+                            scope.launch {
+                                runCatching {
+                                    val metadata = skillManager.findSkill(skillName) ?: error("找不到技能 $skillName")
+                                    val raw = metadata.skillFile.readText()
+                                    val manifest = buildSkillBridgeManifest(
+                                        skillName = skillName,
+                                        description = metadata.description,
+                                        rawSkillMd = raw,
+                                    )
+                                    pluginManager.installFromJson(
+                                        JsonInstant.encodeToString(PluginManifest.serializer(), manifest)
+                                    ).getOrThrow().manifest
+                                }.onSuccess { manifest ->
+                                    toaster.show("已转为提示词插件并启用：${manifest.name}")
+                                }.onFailure { error ->
+                                    toaster.show("转换失败：${error.message ?: error.javaClass.simpleName}")
+                                }
+                                convertingToPlugin = false
+                            }
+                        },
+                    ) {
+                        if (convertingToPlugin) {
+                            CircularWavyProgressIndicator(modifier = Modifier.size(20.dp))
+                        } else {
+                            Icon(
+                                HugeIcons.Puzzle,
+                                contentDescription = "转为提示词插件",
+                            )
+                        }
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )

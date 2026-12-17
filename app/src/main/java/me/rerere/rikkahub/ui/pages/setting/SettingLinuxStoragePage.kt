@@ -65,6 +65,7 @@ import me.rerere.hugeicons.stroke.ChevronUp
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.FileExport
+import me.rerere.hugeicons.stroke.FileView
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Link01
@@ -301,6 +302,25 @@ private fun WorkspaceFilesContent(
         }
     }
 
+    fun startOpenWith(entry: WorkspaceFileEntry) {
+        scope.launch {
+            val opened = LinuxStorageOpen.open(
+                context = context,
+                repository = repository,
+                workspaceId = workspace.id,
+                workspaceRoot = workspace.root,
+                entry = entry,
+                cacheDir = context.cacheDir,
+            )
+            if (!opened) {
+                toaster.show(
+                    message = context.getString(R.string.linux_storage_page_open_with_failed, entry.name),
+                    type = ToastType.Warning,
+                )
+            }
+        }
+    }
+
     val containerColor = MaterialTheme.colorScheme.tertiaryContainer
     val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
     val sharedPath = workspace.sharedDirPath
@@ -493,6 +513,7 @@ private fun WorkspaceFilesContent(
             WorkspaceFileRow(
                 entry = entry,
                 onOpen = { vm.open(entry) },
+                onOpenWith = { startOpenWith(entry) },
                 onDelete = { deleteTarget = entry },
             )
         }
@@ -674,6 +695,7 @@ private fun WorkspaceFilesContent(
 private fun WorkspaceFileRow(
     entry: WorkspaceFileEntry,
     onOpen: () -> Unit,
+    onOpenWith: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Surface(
@@ -716,6 +738,13 @@ private fun WorkspaceFileRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            IconButton(onClick = onOpenWith) {
+                Icon(
+                    imageVector = HugeIcons.FileView,
+                    contentDescription = stringResource(R.string.linux_storage_page_open_with),
+                    modifier = Modifier.size(20.dp),
+                )
             }
             IconButton(onClick = onDelete) {
                 Icon(

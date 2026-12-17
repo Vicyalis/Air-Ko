@@ -87,6 +87,7 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.OpenAIAuthMode
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -321,15 +322,17 @@ private fun SettingProviderConfigPage(
                 }
             )
 
-            if (internalProvider is ProviderSetting.OpenAI) {
+            // 账号模式使用 ChatGPT 订阅额度，没有可查询的 API 余额；不显示余额查询设置。
+            val configProvider = internalProvider
+            if (configProvider is ProviderSetting.OpenAI && configProvider.authMode == OpenAIAuthMode.API_KEY) {
                 SettingProviderBalanceOption(
-                    provider = internalProvider,
-                    balanceOption = internalProvider.balanceOption,
+                    provider = configProvider,
+                    balanceOption = configProvider.balanceOption,
                     // 余额按已保存的配置查，没开就不留这一行
                     supportingContent = if (provider.balanceOption.enabled) {
                         { ProviderBalanceText(providerSetting = provider) }
                     } else null,
-                    onEdit = { internalProvider = internalProvider.copyProvider(balanceOption = it) }
+                    onEdit = { internalProvider = configProvider.copyProvider(balanceOption = it) }
                 )
             }
 

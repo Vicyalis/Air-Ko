@@ -22,6 +22,22 @@ enum class ClaudePromptCacheTtl(val apiValue: String?) {
     ONE_HOUR("1h")
 }
 
+/**
+ * OpenAI provider 的认证方式。
+ *
+ * - [API_KEY]：沿用原有 apiKey / baseUrl 行为（对所有 OpenAI 兼容服务商都可用）。
+ * - [ACCOUNT]：使用 ChatGPT / Codex 账号 OAuth 登录，请求走 `chatgpt.com/backend-api/codex`，
+ *   消耗 ChatGPT 订阅账号额度而不是 API Key 余额。仅官方 OpenAI provider 在 UI 中提供入口。
+ */
+@Serializable
+enum class OpenAIAuthMode {
+    @SerialName("api_key")
+    API_KEY,
+
+    @SerialName("account")
+    ACCOUNT,
+}
+
 @Serializable
 sealed class ProviderSetting {
     abstract val id: Uuid
@@ -69,6 +85,8 @@ sealed class ProviderSetting {
         var useResponseApi: Boolean = false,
         var includeHistoryReasoning: Boolean = true,
         var responsesPath: String = "/responses",
+        /** 认证方式；旧设置没有该字段，反序列化默认 API_KEY，保持完全兼容。 */
+        var authMode: OpenAIAuthMode = OpenAIAuthMode.API_KEY,
     ) : ProviderSetting() {
         override fun addModel(model: Model): ProviderSetting {
             return copy(models = models + model)

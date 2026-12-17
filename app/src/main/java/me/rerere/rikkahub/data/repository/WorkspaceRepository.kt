@@ -13,12 +13,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalSessionManager
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstaller
@@ -41,10 +43,16 @@ class WorkspaceRepository(
     private val rootfsInstaller: RootfsInstaller,
     private val settingsStore: SettingsStore,
     private val appScope: AppScope,
+    private val terminalSessionManager: WorkspaceTerminalSessionManager,
 ) {
     init {
-        // 进程重启后先把每个工作区的共享目录配置灌回 WorkspaceManager，
-        // 这样文件工具、终端和 Web API 在第一次访问前就使用正确目录。
+        // 进程重启后先在构造阶段同步灌回共享目录配置：常驻 AI / 终端会话创建 proot
+        // 参数时会读取 WorkspaceManager 的当前布局，如果这一步还留在异步协程里，首条
+        // 命令可能拿到尚未应用共享目录的私有 files 目录（"挂载了但 AI 看不到"的竞态）。
+        runCatching {
+            runBlocking(Dispatchers.IO) { dao.getAll() }.forEach(::applySharedDirConfig)
+        }.onFailure { Log.w(TAG, "load shared dirs failed", it) }
+        // 之后继续监听变化（恢复备份或其它入口直接改 DB 时也能同步；未变化时不会重置会话）。
         appScope.launch(Dispatchers.IO) {
             runCatching {
                 dao.listFlow().collect { workspaces ->
@@ -54,19 +62,40 @@ class WorkspaceRepository(
         }
     }
 
+    /**
+     * 把 DB 中记录的共享目录配置应用到 WorkspaceManager。
+     *
+     * 只有配置真正变化时才重置该工作区的常驻会话：常驻 proot 的 `-b <filesDir>:/workspace`
+     * 在启动时就固定了，继续复用会让 AI/终端一直看到旧目录（或旧私有 files 快照）。
+     * 未变化时提前返回，避免 `getById` / Flow 每次触发都把用户终端杀掉。
+     */
     private fun applySharedDirConfig(workspace: WorkspaceEntity) {
-        if (workspace.sharedDirPath.isBlank()) {
+        val rawPath = workspace.sharedDirPath.trim()
+        val target = rawPath.takeIf { it.isNotBlank() }?.let(::File)
+        val mode = WorkspaceSharedDirMode.fromWire(workspace.sharedDirMode)
+        val current = manager.sharedDir(workspace.root)
+        if (target == null) {
+            if (current == null) return
             manager.clearSharedDir(workspace.root)
-            return
+        } else {
+            val sameTarget = current != null &&
+                runCatching { current.path.canonicalPath == target.canonicalPath }.getOrDefault(false)
+            if (sameTarget && current?.mode == mode) return
+            runCatching {
+                manager.configureSharedDir(root = workspace.root, target = target, mode = mode)
+            }.onFailure {
+                Log.w(TAG, "applySharedDirConfig failed: ${workspace.id}", it)
+                return
+            }
         }
-        runCatching {
-            manager.configureSharedDir(
-                root = workspace.root,
-                target = File(workspace.sharedDirPath),
-                mode = WorkspaceSharedDirMode.fromWire(workspace.sharedDirMode),
-            )
-        }.onFailure {
-            Log.w(TAG, "applySharedDirConfig failed: ${workspace.id}", it)
+        resetWorkspaceSessions(workspace.root)
+    }
+
+    /** 共享目录布局变了：旧 proot 会话的 /workspace 绑定已过期，丢弃 AI / 用户终端 / 预热池。 */
+    private fun resetWorkspaceSessions(root: String) {
+        appScope.launch {
+            runCatching { terminalSessionManager.closeWorkspace(root) }
+                .onFailure { Log.w(TAG, "reset workspace sessions failed: $root", it) }
         }
     }
     fun listFlow(): Flow<List<WorkspaceEntity>> = dao.listFlow()
@@ -211,6 +240,9 @@ class WorkspaceRepository(
                 mode = mode.wire,
                 updatedAt = System.currentTimeMillis(),
             )
+            // 常驻 AI / 终端 / 预热会话的 `-b <旧 filesDir>:/workspace` 在创建时已固定，
+            // 不丢弃的话切换共享目录（或 BIND<->SYMLINK）后 AI 仍会看到旧目录/旧私有快照。
+            terminalSessionManager.closeWorkspace(workspace.root)
             Unit
         }
     }

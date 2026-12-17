@@ -25,7 +25,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import me.rerere.ui.toast.ToastType
 import me.rerere.ai.provider.ClaudePromptCacheTtl
+import me.rerere.ai.provider.OpenAIAuthMode
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.openai.OpenAICodexModels
+import me.rerere.ai.provider.providers.openai.OpenAICodexOAuth
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.hugeicons.HugeIcons
@@ -46,6 +49,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.reflect.KClass
+import kotlin.uuid.Uuid
 
 @Composable
 fun ProviderConfigure(
@@ -280,53 +284,105 @@ private fun ProviderConfigureOpenAI(
 ) {
     val toaster = LocalToaster.current
     val responseAPIWarning = stringResource(R.string.setting_provider_page_response_api_warning)
+    // 只有官方 OpenAI provider（内置 OpenAI 或 baseUrl 指向 api.openai.com）才提供账号模式入口；
+    // DeepSeek/硅基流动等 OpenAI 兼容服务仍走原有 API Key 配置。已处于账号模式时始终显示入口，
+    // 以便用户可以切回 API Key。
+    val supportsAccountMode = provider.authMode == OpenAIAuthMode.ACCOUNT ||
+        provider.id == OFFICIAL_OPENAI_PROVIDER_ID ||
+        OpenAICodexOAuth.isOfficialOpenAIBaseUrl(provider.baseUrl)
 
     CardGroup {
         nameItem(provider, onEdit)
-        apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
-        textFieldItem(
-            label = R.string.setting_provider_page_api_base_url,
-            value = provider.baseUrl,
-            onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
-            isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
-            trailingIcon = resetBaseUrlButton(provider) {
-                onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
-            },
-        )
-        textFieldItem(
-            label = R.string.setting_provider_page_api_path,
-            value = if (provider.useResponseApi) provider.responsesPath else provider.chatCompletionsPath,
-            onValueChange = {
-                onEdit(
-                    if (provider.useResponseApi) {
-                        provider.copy(responsesPath = it.trim())
-                    } else {
-                        provider.copy(chatCompletionsPath = it.trim())
-                    }
-                )
-            },
-            enabled = !provider.builtIn,
-        )
+        if (supportsAccountMode) {
+            formItem(
+                headlineContent = { Text("认证方式") },
+                supportingContent = {
+                    Text(
+                        "API Key：按 API 用量计费；ChatGPT 账号：用订阅账号额度（Codex 后端）。"
+                    )
+                },
+            ) {
+                ConnectedChoiceButtons(
+                    options = OpenAIAuthMode.entries,
+                    selected = provider.authMode,
+                    onSelect = { mode ->
+                        val updated = provider.copy(authMode = mode)
+                        // 切到账号模式时自动补齐 Codex 预设模型（保留用户既有模型，不删除）。
+                        onEdit(
+                            if (mode == OpenAIAuthMode.ACCOUNT) {
+                                updated.copy(models = OpenAICodexModels.mergeInto(updated.models))
+                            } else {
+                                updated
+                            }
+                        )
+                    },
+                ) { mode, selected ->
+                    ConnectedChoiceLabel(
+                        text = when (mode) {
+                            OpenAIAuthMode.API_KEY -> "API Key"
+                            OpenAIAuthMode.ACCOUNT -> "ChatGPT 账号"
+                        },
+                        selected = selected,
+                    )
+                }
+            }
+        }
     }
 
-    CardGroup {
-        switchItem(
-            checked = provider.useResponseApi,
-            onCheckedChange = {
-                onEdit(provider.copy(useResponseApi = it))
-                if (it && provider.baseUrl.toHttpUrlOrNull()?.host != "api.openai.com") {
-                    toaster.show(message = responseAPIWarning, type = ToastType.Warning)
-                }
-            },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_response_api)) },
-        )
-        switchItem(
-            checked = provider.includeHistoryReasoning,
-            onCheckedChange = { onEdit(provider.copy(includeHistoryReasoning = it)) },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_include_history_reasoning)) },
-        )
+    if (supportsAccountMode && provider.authMode == OpenAIAuthMode.ACCOUNT) {
+        // 账号模式：固定走 Codex 后端，API Key / Base URL / 路径 / Response API 开关都不再生效，
+        // 因此不在 UI 中展示，避免误解；账号登录/额度/模型说明由独立卡片负责。
+        OpenAICodexAccountCard(provider = provider, onEdit = onEdit)
+    } else {
+        CardGroup {
+            apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
+            textFieldItem(
+                label = R.string.setting_provider_page_api_base_url,
+                value = provider.baseUrl,
+                onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
+                trailingIcon = resetBaseUrlButton(provider) {
+                    onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
+                },
+            )
+            textFieldItem(
+                label = R.string.setting_provider_page_api_path,
+                value = if (provider.useResponseApi) provider.responsesPath else provider.chatCompletionsPath,
+                onValueChange = {
+                    onEdit(
+                        if (provider.useResponseApi) {
+                            provider.copy(responsesPath = it.trim())
+                        } else {
+                            provider.copy(chatCompletionsPath = it.trim())
+                        }
+                    )
+                },
+                enabled = !provider.builtIn,
+            )
+        }
+
+        CardGroup {
+            switchItem(
+                checked = provider.useResponseApi,
+                onCheckedChange = {
+                    onEdit(provider.copy(useResponseApi = it))
+                    if (it && provider.baseUrl.toHttpUrlOrNull()?.host != "api.openai.com") {
+                        toaster.show(message = responseAPIWarning, type = ToastType.Warning)
+                    }
+                },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_response_api)) },
+            )
+            switchItem(
+                checked = provider.includeHistoryReasoning,
+                onCheckedChange = { onEdit(provider.copy(includeHistoryReasoning = it)) },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_include_history_reasoning)) },
+            )
+        }
     }
 }
+
+/** 内置官方 OpenAI provider 的固定 id（见 DefaultProviders.kt）。 */
+private val OFFICIAL_OPENAI_PROVIDER_ID = Uuid.parse("1eeea727-9ee5-4cae-93e6-6fb01a4d051e")
 
 @Composable
 private fun ProviderConfigureClaude(

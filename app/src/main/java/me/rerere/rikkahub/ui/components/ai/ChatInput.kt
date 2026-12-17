@@ -3,11 +3,14 @@ package me.rerere.rikkahub.ui.components.ai
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.MediaType
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +58,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +75,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,6 +83,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -103,7 +111,9 @@ import me.rerere.asr.ASRStatus
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowUp02
+import me.rerere.hugeicons.stroke.AtSign
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.CommandLine
 import me.rerere.hugeicons.stroke.Fullscreen
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
@@ -115,6 +125,14 @@ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionProvider
+import me.rerere.rikkahub.ui.components.ai.mentionui.MentionCapsule
+import me.rerere.rikkahub.ui.components.ai.mentionui.MentionToken
+import me.rerere.rikkahub.ui.components.ai.mentionui.PinnedMention
+import me.rerere.rikkahub.ui.components.ai.mentionui.mentionKindForInserted
+import me.rerere.rikkahub.ui.components.ai.mentionui.mentionRemovalRange
+import me.rerere.rikkahub.ui.components.ai.mentionui.parseMentionTokens
+import me.rerere.rikkahub.ui.components.ai.mentionui.rememberMentionOutputTransformation
+import me.rerere.rikkahub.ui.components.ai.mentionui.rememberMentionVisuals
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionRecordAudio
@@ -128,6 +146,7 @@ import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.seconds
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.uuid.Uuid
 
 @Composable
@@ -521,6 +540,23 @@ private fun TextInputRow(
         // 候选"选中 → await onSelected 副作用 → 发送"链路进行中：忽略重复 Enter，避免一次按键发两条
         var enterSending by remember { mutableStateOf(false) }
         var lastEnterSendAt by remember { mutableStateOf(0L) }
+        // —— 提及 / 调用展示层：只读文本状态，不参与候选过滤、Enter 语义与发送决策 ——
+        val mentionVisuals = rememberMentionVisuals()
+        val pinnedMentionsState = remember { mutableStateOf(emptyList<PinnedMention>()) }
+        var pinnedMentions by pinnedMentionsState
+        val mentionText = state.textContent.text.toString()
+        val mentionTokens = remember(mentionText, pinnedMentions) {
+            parseMentionTokens(mentionText, pinnedMentions)
+        }
+        // 输入框内 token 变色：OutputTransformation 只影响显示，不改 TextFieldState / IME 组合 / 撤销栈
+        val mentionOutputTransformation = rememberMentionOutputTransformation(pinnedMentionsState)
+        LaunchedEffect(mentionText) {
+            // 已从文本里删除的选中记录同步清理，避免之后手打同款文本时“复活”旧记录
+            if (pinnedMentions.isNotEmpty()) {
+                val pruned = if (mentionText.isBlank()) emptyList() else pinnedMentions.filter { it.text in mentionText }
+                if (pruned != pinnedMentions) pinnedMentions = pruned
+            }
+        }
         LaunchedEffect(completionList) {
             completionSelection = 0
         }
@@ -616,6 +652,11 @@ private fun TextInputRow(
         fun applyCompletionItem(list: ChatCompletionList, index: Int, sendAfterSelect: Boolean) {
             val item = list.items.getOrNull(index) ?: return
             state.applyCompletion(list.replacementRange, item)
+            // 选中后立刻记下完整 token（含空格的多词名称 / 工作区路径），输入框变色与下方胶囊即时出现；
+            // 仅为展示层记录，不影响 onSelected await / 发送时序
+            mentionKindForInserted(item.insertText)?.let { kind ->
+                pinnedMentions = pinnedMentions + PinnedMention(kind, item.insertText.trimEnd())
+            }
             completionList = null
             // 同步置位：同一次 Enter 的另一个事件（硬件 key / IME action）立刻到达时也能看到进行中状态
             if (sendAfterSelect) enterSending = true
@@ -687,9 +728,17 @@ private fun TextInputRow(
         }
 
         completionList?.takeIf { it.items.isNotEmpty() }?.let { list ->
+            val completionTrigger = mentionText.getOrNull(list.replacementRange.min)
+            val popupAccent = if (mentionVisuals.enabled) {
+                mentionVisuals.accentForTrigger(completionTrigger)
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
             CompletionPopup(
                 completionList = list,
                 selectedIndex = completionSelection.coerceIn(0, list.items.lastIndex),
+                accent = popupAccent,
+                isMentionTrigger = completionTrigger == '@',
                 onItemClick = { item ->
                     // 鼠标点选：沿用同一选择动作，但不自动发送
                     val index = list.items.indexOf(item)
@@ -700,6 +749,7 @@ private fun TextInputRow(
 
         TextField(
             state = state.textContent,
+            outputTransformation = mentionOutputTransformation,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("chat_input")
@@ -815,10 +865,27 @@ private fun TextInputRow(
                 }
             },
         )
+        // 输入框下方的长圆角胶囊：把当前文本里的 / 调用与 @ 提及包住；点 chip 即移除该调用
+        AnimatedVisibility(
+            visible = mentionVisuals.enabled && mentionTokens.isNotEmpty(),
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            MentionCapsule(
+                visuals = mentionVisuals,
+                tokens = mentionTokens,
+                onRemove = { token ->
+                    pinnedMentions = removeMentionToken(state, token, pinnedMentions)
+                },
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
         if (isFullScreen) {
-            FullScreenEditor(state = state) {
-                isFullScreen = false
-            }
+            FullScreenEditor(
+                state = state,
+                pinnedMentionsState = pinnedMentionsState,
+                onDone = { isFullScreen = false },
+            )
         }
     }
 }
@@ -833,9 +900,12 @@ private const val ENTER_DEDUP_WINDOW_MS = 300L
 private fun CompletionPopup(
     completionList: ChatCompletionList,
     selectedIndex: Int,
+    accent: Color,
+    isMentionTrigger: Boolean,
     onItemClick: (ChatCompletionItem) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val dark = LocalDarkMode.current
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in completionList.items.indices) {
             listState.animateScrollToItem(selectedIndex)
@@ -844,71 +914,120 @@ private fun CompletionPopup(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 280.dp),
-        shape = RoundedCornerShape(18.dp),
+            .heightIn(max = 300.dp)
+            .testTag("completion_popup"),
+        shape = RoundedCornerShape(24.dp),
         tonalElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (dark) 0.42f else 0.34f)),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-        ) {
-            itemsIndexed(
-                items = completionList.items,
-                key = { _, item -> "${item.label}:${item.insertText}" },
-            ) { index, item ->
-                Surface(
-                    onClick = { onItemClick(item) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = if (index == selectedIndex) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        Color.Transparent
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column {
+            // 与选中后的胶囊 / chip 同一套配色：/ 用调用色、@ 用提及色，并标出当前是“调用”还是“提及”
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (isMentionTrigger) HugeIcons.AtSign else HugeIcons.CommandLine,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = accent,
+                )
+                Text(
+                    text = if (isMentionTrigger) "提及" else "调用",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "↑↓ 选择 · ↵ 确认",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                itemsIndexed(
+                    items = completionList.items,
+                    key = { _, item -> "${item.label}:${item.insertText}" },
+                ) { index, item ->
+                    val selected = index == selectedIndex
+                    Surface(
+                        onClick = { onItemClick(item) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) {
+                            accent.copy(alpha = if (dark) 0.22f else 0.13f)
+                        } else {
+                            Color.Transparent
+                        },
                     ) {
-                        item.icon?.let { icon ->
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            item.detail?.let { detail ->
+                            item.icon?.let { icon ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accent.copy(alpha = if (dark) 0.20f else 0.11f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                        tint = accent,
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
                                 Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    text = item.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                item.detail?.let { detail ->
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                        if (index == selectedIndex) {
-                            // 提示回车即可选中当前行
-                            Text(
-                                text = "↵",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            if (selected) {
+                                // 提示回车即可选中当前行；实心 accent 上按亮度选深 / 浅文字
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent,
+                                    contentColor = if (accent.luminance() > 0.52f) Color(0xFF10161F) else Color.White,
+                                ) {
+                                    Text(
+                                        text = "↵",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -930,10 +1049,38 @@ private fun ChatInputState.applyCompletion(
     }
 }
 
+/**
+ * 点击胶囊 chip 移除该调用：删除 token 文本（连同其后的一个空格，避免留下双空格），
+ * 并同步清掉对应的选中记录。只改输入文本，不触碰发送中的状态。
+ */
+private fun removeMentionToken(
+    state: ChatInputState,
+    token: MentionToken,
+    pinnedMentions: List<PinnedMention>,
+): List<PinnedMention> {
+    val currentText = state.textContent.text.toString()
+    val range = mentionRemovalRange(currentText, token) ?: return pinnedMentions
+    state.textContent.edit {
+        delete(range.first, range.last + 1)
+    }
+    val index = pinnedMentions.indexOfFirst { it.text == token.raw }
+    if (index < 0) return pinnedMentions
+    return pinnedMentions.toMutableList().also { it.removeAt(index) }
+}
+
 @Composable
 private fun FullScreenEditor(
-    state: ChatInputState, onDone: () -> Unit
+    state: ChatInputState,
+    pinnedMentionsState: MutableState<List<PinnedMention>>,
+    onDone: () -> Unit,
 ) {
+    val mentionVisuals = rememberMentionVisuals()
+    val mentionText = state.textContent.text.toString()
+    val pinnedMentions = pinnedMentionsState.value
+    val mentionTokens = remember(mentionText, pinnedMentions) {
+        parseMentionTokens(mentionText, pinnedMentions)
+    }
+    val mentionOutputTransformation = rememberMentionOutputTransformation(pinnedMentionsState)
     BasicAlertDialog(
         onDismissRequest = {
             onDone()
@@ -972,9 +1119,11 @@ private fun FullScreenEditor(
                     }
                     TextField(
                         state = state.textContent,
+                        outputTransformation = mentionOutputTransformation,
                         modifier = Modifier
                             .padding(bottom = 2.dp)
-                            .fillMaxSize(),
+                            .weight(1f)
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(32.dp),
                         placeholder = {
                             Text(stringResource(R.string.chat_input_placeholder))
@@ -989,6 +1138,24 @@ private fun FullScreenEditor(
                             unfocusedContainerColor = Color.Transparent,
                         ),
                     )
+                    AnimatedVisibility(
+                        visible = mentionVisuals.enabled && mentionTokens.isNotEmpty(),
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    ) {
+                        MentionCapsule(
+                            visuals = mentionVisuals,
+                            tokens = mentionTokens,
+                            onRemove = { token ->
+                                pinnedMentionsState.value = removeMentionToken(
+                                    state = state,
+                                    token = token,
+                                    pinnedMentions = pinnedMentionsState.value,
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }

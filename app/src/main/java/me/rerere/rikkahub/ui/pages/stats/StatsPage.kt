@@ -4,7 +4,6 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ChartColumn
 import me.rerere.hugeicons.stroke.Cpu
 import me.rerere.hugeicons.stroke.Message01
-import me.rerere.hugeicons.stroke.ReceiptText
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Tag01
 import me.rerere.hugeicons.stroke.Zap
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,12 +35,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,10 +57,15 @@ import me.rerere.rikkahub.data.model.Money
 import me.rerere.rikkahub.data.model.formatCosts
 import me.rerere.rikkahub.data.model.formatMoney
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.usage.UsageKindRow
+import me.rerere.rikkahub.ui.pages.usage.UsageLedgerEmptyHint
+import me.rerere.rikkahub.ui.pages.usage.UsageLedgerIntro
+import me.rerere.rikkahub.ui.pages.usage.UsageLedgerSectionTitle
+import me.rerere.rikkahub.ui.pages.usage.UsageLedgerTotals
+import me.rerere.rikkahub.ui.pages.usage.UsageRecentRow
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.usage.UsageLedger
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import java.time.DayOfWeek
@@ -70,7 +77,15 @@ import java.util.Locale
 @Composable
 fun StatsPage(vm: StatsVM = koinViewModel()) {
     val stats by vm.stats.collectAsStateWithLifecycle()
+    // 用量账本已并入统计页：直接订阅账本内存汇总，和独立 UsageLedgerPage 路由共用同一份数据。
+    val usage by UsageLedger.summary.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val navController = LocalNavController.current
+
+    LaunchedEffect(Unit) {
+        UsageLedger.init(context)
+        UsageLedger.refresh()
+    }
 
     // 从模型价格页返回时重算：改过的价格要立刻反映到金额上
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -119,15 +134,51 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                     )
                 }
                 item {
-                    CardGroup(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        item(
-                            onClick = { navController.navigate(Screen.UsageLedger) },
-                            headlineContent = { Text("用量账本") },
-                            supportingContent = {
-                                Text("逐请求记账：主循环 / 重试 / 标题 / 记忆 / 压缩 / 主动 / 子智能体")
-                            },
-                            leadingContent = { CardGroupIcon(HugeIcons.ReceiptText) },
+                    CostCard(
+                        stats = stats,
+                        onOpenModelPrices = { navController.navigate(Screen.ModelPricing) },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+
+                // 原独立“用量账本”入口已移除；账本核心内容直接在这里呈现（Dsh 口径逐请求记账）。
+                item {
+                    UsageLedgerSectionTitle(
+                        text = "用量账本",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
+                item {
+                    UsageLedgerIntro(modifier = Modifier.padding(horizontal = 8.dp))
+                }
+                item {
+                    UsageLedgerTotals(
+                        summary = usage,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                item {
+                    UsageLedgerSectionTitle(
+                        text = "按来源",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                if (usage.byKind.isEmpty()) {
+                    item {
+                        UsageLedgerEmptyHint(modifier = Modifier.padding(horizontal = 8.dp))
+                    }
+                } else {
+                    items(usage.byKind, key = { "kind-${it.kind}" }) { kind ->
+                        UsageKindRow(kind = kind, modifier = Modifier.padding(horizontal = 8.dp))
+                    }
+                    item {
+                        UsageLedgerSectionTitle(
+                            text = "最近请求",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
+                    }
+                    items(usage.recent, key = { "recent-${it.id}" }) { record ->
+                        UsageRecentRow(record = record, modifier = Modifier.padding(horizontal = 8.dp))
                     }
                 }
             }
@@ -359,6 +410,146 @@ private fun StatsGrid(stats: AppStats, modifier: Modifier = Modifier) {
             icon = HugeIcons.Rocket01,
             label = stringResource(R.string.stats_page_launch_count),
             value = formatCount(stats.launchCount.toLong()),
+        )
+    }
+}
+
+@Composable
+private fun CostCard(
+    stats: AppStats,
+    onOpenModelPrices: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier = modifier.fillMaxWidth(), colors = CustomColors.cardColorsOnSurfaceContainer) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.stats_page_cost_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                // 价格表在统计里看，入口也放在这里：点开能覆盖/修正每个模型的价格
+                IconButton(onClick = onOpenModelPrices) {
+                    Icon(
+                        imageVector = HugeIcons.Tag01,
+                        contentDescription = stringResource(R.string.stats_page_cost_prices_action),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                text = formatCosts(stats.totalCosts) ?: formatMoney(Money.ZERO),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                text = stringResource(R.string.stats_page_cost_estimate_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // 覆盖率：只算了有价格的模型，如实说明有多少没算进来（对齐 Reasonix 的 coverage 语义）
+            if (stats.billableMessages > 0) {
+                val coverageText = when (stats.coverage) {
+                    CostCoverage.COMPLETE -> stringResource(
+                        R.string.stats_page_cost_coverage_all,
+                        stats.billableMessages,
+                    )
+
+                    CostCoverage.PARTIAL -> stringResource(
+                        R.string.stats_page_cost_coverage_partial,
+                        stats.pricedMessages,
+                        stats.billableMessages,
+                    )
+
+                    CostCoverage.NONE -> stringResource(
+                        R.string.stats_page_cost_coverage_none,
+                        stats.billableMessages,
+                    )
+                }
+                Text(
+                    text = coverageText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // 缓存明细：命中率 + 省下的钱（缓存价低于输入价才有意义）
+            if (stats.totalCachedTokens > 0) {
+                val hitText = "%.1f%%".format(stats.cacheHitRate * 100)
+                val savedText = formatCosts(stats.cacheSaved)
+                Text(
+                    text = if (savedText != null) {
+                        stringResource(R.string.stats_page_cost_cache_line, hitText, savedText)
+                    } else {
+                        stringResource(R.string.stats_page_cost_cache_hit_only, hitText)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            stats.modelCosts.forEach { cost ->
+                ModelCostRow(cost)
+            }
+            if (stats.unpricedMessages > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.stats_page_cost_unpriced,
+                        stats.unpricedMessages,
+                        stats.unpricedModelCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (stats.unpricedModels.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.stats_page_cost_unpriced_names,
+                            stats.unpricedModels.joinToString(", "),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelCostRow(cost: ModelCost) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = cost.modelKey.ifBlank { stringResource(R.string.stats_page_cost_unknown_model) },
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (cost.overridden) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.stats_page_cost_override_tag),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = formatTokens(cost.totalTokens),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = formatMoney(cost.cost ?: Money.ZERO, cost.currency),
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }

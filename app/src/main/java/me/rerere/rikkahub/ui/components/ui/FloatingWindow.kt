@@ -29,11 +29,11 @@ fun FloatingWindow(
     var window: FxControl? by remember { mutableStateOf(null) }
 
     LaunchedEffect(window, visibility) {
-        if (visibility) {
-            window?.show()
-        } else {
-            window?.hide()
-        }
+        val control = window ?: return@LaunchedEffect
+        // 页面销毁/重组时 DisposableEffect 可能已 cancel 控件；此时 hide() 会抛
+        // IllegalStateException("FxControl 已被 cancel")。悬浮控件只是 TTS 小窗的装饰，
+        // 任何展示/隐藏失败都不能让整个 Activity 崩溃。
+        runCatching { if (visibility) control.show() else control.hide() }
     }
 
     DisposableEffect(context, tag) {
@@ -48,9 +48,10 @@ fun FloatingWindow(
             }
         }
         window = control
-        if (visibility) control.show() else control.hide()
+        runCatching { if (visibility) control.show() else control.hide() }
         onDispose {
-            control.cancel()
+            if (window === control) window = null
+            runCatching { control.cancel() }
         }
     }
 }

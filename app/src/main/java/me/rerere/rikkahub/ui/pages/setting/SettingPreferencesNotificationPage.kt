@@ -120,7 +120,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         onClick = { navController.navigate(Screen.ProactiveSettings) },
                         headlineContent = { Text("主动助手") },
                         supportingContent = {
-                            Text("后台读取通知与屏幕文字，让 fast model 判断是否值得主动提醒；含开关、权限、间隔 / 冷却 / 上限、静默时段与兴趣")
+                            Text("后台主动提醒与检查")
                         },
                         leadingContent = { CardGroupIcon(HugeIcons.Notification01) },
                     )

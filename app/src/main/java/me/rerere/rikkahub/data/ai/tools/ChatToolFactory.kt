@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
@@ -12,6 +13,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.security.GlobalApprovalPolicy
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -29,6 +31,7 @@ class InvalidMcpServerNamesException(val names: List<String>) :
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory(
+    private val context: Context,
     private val memoryRepository: MemoryRepository,
     private val conversationRepository: ConversationRepository,
     private val localTools: LocalTools,
@@ -42,6 +45,18 @@ class ChatToolFactory(
         model: Model,
         workspaceCwd: String? = null,
         conversationId: String? = null,
+    ): List<Tool> {
+        // 最终工具列表统一套用「权限与审查」全局策略（全部审查 / 跟随单项 / 全部放行）。
+        // 覆盖设备、虚拟屏、本地工具、MCP、技能与扩展创作工具；子智能体复用同一列表。
+        return GlobalApprovalPolicy.apply(tools = assembleTools(settings, assistant, model, workspaceCwd, conversationId), context = context)
+    }
+
+    private suspend fun assembleTools(
+        settings: Settings,
+        assistant: Assistant,
+        model: Model,
+        workspaceCwd: String?,
+        conversationId: String?,
     ): List<Tool> = buildList {
         val workspace = assistant.workspaceId?.toString()?.let { workspaceRepository.getById(it) }
         if (assistant.enableMemory) {
@@ -55,6 +70,7 @@ class ChatToolFactory(
                 options = assistant.localTools,
                 autoApprove = assistant.localToolsAutoApprove,
                 conversationId = conversationId,
+                assistantId = assistant.id,
             )
         )
         if (assistant.enableRecentChatsReference) {

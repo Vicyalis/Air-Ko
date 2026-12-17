@@ -1,15 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -21,23 +17,45 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Brain02
-import me.rerere.hugeicons.stroke.UserMultiple
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.HarnessSetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
-import me.rerere.rikkahub.ui.pages.setting.components.NumberStepper
+import me.rerere.rikkahub.ui.pages.setting.components.AutoNumberStepper
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 
+// 取消 Auto 时使用的数字兜底（保持各项旧默认值）。
+private const val DEFAULT_STEPS = 32
+private const val DEFAULT_CONTEXT_BUDGET = 32_768
+private const val MIN_CONTEXT_BUDGET = 256
+
+// 数值范围只用于步进按钮与输入校验，尽量放宽；Auto 才是“不限制/默认策略”。
+private val STEPS_RANGE = 1..1_000_000
+private val CONTEXT_RANGE = MIN_CONTEXT_BUDGET..100_000_000
+private val TOOL_OUTPUT_RANGE = 1..1_000_000
+private val RETRIES_RANGE = 0..10_000
+private val DEPTH_RANGE = 0..10_000
+private val ACTIVE_RANGE = 0..1_000_000
+
+private val formatSteps: (Int) -> String = { "$it 步" }
+private val formatContext: (Int) -> String = { "%,d".format(it) }
+private val formatKb: (Int) -> String = { "$it KB" }
+private val formatRetries: (Int) -> String = { "$it 次" }
+private val formatDepth: (Int) -> String = { "$it 层" }
+private val formatActive: (Int) -> String = { "$it 个" }
+
 /**
- * Harness 调参页。
+ * Agent 循环（Harness）调参页。
  *
- * 总开关默认关闭：关闭时完全使用内置常量；开启后使用下面的自定义值。
+ * 不再有滑杆和“自定义 Harness”门槛：所有数字项都是同一种 Auto / 数字步进器行。
+ * Auto 语义：步数不设上限、上下文预算按模型自动、工具输出不截断、重试沿用默认 3 次、
+ * 子智能体默认 1 层 / 8 个同时活跃；数字则直接生效（见 [HarnessSetting] 的解析属性）。
+ * 旧版 customEnabled 仅作数据兼容保留，对这些项不再有任何门槛作用。
  */
 @Composable
 fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
@@ -67,112 +85,95 @@ fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                CardGroup {
-                    switchItem(
-                        checked = harness.customEnabled,
-                        onCheckedChange = { checked ->
-                            update { it.copy(customEnabled = checked) }
+                CardGroup(title = { Text("Agent 循环") }) {
+                    harnessNumberRow(
+                        title = "工具循环步数",
+                        supporting = "Auto 不限步数；数字 = 单轮最多步数",
+                        auto = harness.maxSteps <= 0,
+                        numericValue = if (harness.maxSteps > 0) harness.maxSteps else DEFAULT_STEPS,
+                        range = STEPS_RANGE,
+                        autoSummary = "不设上限",
+                        valueText = formatSteps,
+                        onValueChange = { v -> update { it.copy(maxSteps = v) } },
+                        onAutoChange = { auto ->
+                            update { it.copy(maxSteps = if (auto) 0 else DEFAULT_STEPS) }
                         },
-                        headlineContent = { Text(stringResource(R.string.harness_custom_title)) },
-                        supportingContent = { Text(stringResource(R.string.harness_custom_desc)) },
                     )
-                }
-            }
-
-            if (harness.customEnabled) {
-                item {
-                    CardGroup {
-                        // W3（第 3 条）：内建步数/工具调用数硬上限已取消，循环由真实结束、用户停止、
-                        // 等待审批或上下文/并发资源阀门决定。maxSteps 字段仅为旧配置兼容保留，不再生效。
-                        formItem(
-                            headlineContent = { Text("工具循环步数") },
-                            supportingContent = { Text("已取消内建上限（DSH 式）：可一直执行到任务完成、你点击停止、等待审批或触发上下文/子智能体资源阀门；再也不会在 32 步时静默结束。") },
-                            trailingContent = { CardGroupValue("无上限") },
-                        ) {}
-                        formItem(
-                            headlineContent = { Text(stringResource(R.string.harness_context_budget)) },
-                            supportingContent = { Text(stringResource(R.string.harness_context_budget_desc)) },
-                            trailingContent = {
-                                CardGroupValue(
-                                    if (harness.contextTokenBudget == 0) "Auto"
-                                    else (harness.contextTokenBudget / 1024).toString() + "K"
-                                )
-                            },
-                        ) {
-                            Slider(
-                                value = harness.contextTokenBudget.toFloat(),
-                                onValueChange = { value ->
-                                    val snapped = if (value <= 0f) 0
-                                        else (value / 4096f).toInt().coerceAtLeast(1) * 4096
-                                    update { it.copy(contextTokenBudget = snapped) }
-                                },
-                                valueRange = 0f..262144f,
-                                steps = 63,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        formItem(
-                            headlineContent = { Text(stringResource(R.string.harness_tool_output)) },
-                            supportingContent = { Text(stringResource(R.string.harness_tool_output_desc)) },
-                            trailingContent = { CardGroupValue("${harness.toolOutputKb} KB") },
-                        ) {
-                            Slider(
-                                value = harness.toolOutputKb.toFloat(),
-                                onValueChange = { value ->
-                                    update { it.copy(toolOutputKb = value.toInt()) }
-                                },
-                                valueRange = 4f..256f,
-                                steps = 62,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        formItem(
-                            headlineContent = { Text(stringResource(R.string.harness_retries)) },
-                            supportingContent = { Text(stringResource(R.string.harness_retries_desc)) },
-                            trailingContent = { CardGroupValue("${harness.networkRetries}") },
-                        ) {
-                            Slider(
-                                value = harness.networkRetries.toFloat(),
-                                onValueChange = { value ->
-                                    update { it.copy(networkRetries = value.toInt()) }
-                                },
-                                valueRange = 0f..5f,
-                                steps = 4,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 子智能体与向量记忆始终可改：它们直接读 settings.harness.*，不依赖上面的自定义 Harness 开关。
-            // （原「Agent 实验室」按内容分发到这里，不再有单独的实验室页面。）
-            item {
-                CardGroup(title = { Text("子智能体") }) {
-                    formItem(
-                        headlineContent = { Text("派生子智能体") },
-                        supportingContent = {
-                            Text("AI 可以用 subagent_spawn 把独立任务交给子智能体，子智能体拥有同样的工具，但未经用户批准的操作只能返回拒绝；后台子智能体可用 subagent_result 取回结果。顶栏会显示运行数。")
+                    harnessNumberRow(
+                        title = "上下文 Token 预算",
+                        supporting = "Auto 按模型上下文自动；数字 = 直接使用的 token 预算（≥256）",
+                        auto = harness.contextTokenBudget <= 0,
+                        numericValue = if (harness.contextTokenBudget > 0) {
+                            harness.contextTokenBudget.coerceAtLeast(MIN_CONTEXT_BUDGET)
+                        } else {
+                            DEFAULT_CONTEXT_BUDGET
                         },
-                        leadingContent = { CardGroupIcon(HugeIcons.UserMultiple) },
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            NumberStepper("最大深度", harness.subagentMaxDepth, 0..8) { v ->
-                                update { it.copy(subagentMaxDepth = v) }
+                        range = CONTEXT_RANGE,
+                        autoSummary = "按模型自动",
+                        valueText = formatContext,
+                        onValueChange = { v -> update { it.copy(contextTokenBudget = v) } },
+                        onAutoChange = { auto ->
+                            update { it.copy(contextTokenBudget = if (auto) 0 else DEFAULT_CONTEXT_BUDGET) }
+                        },
+                    )
+                    harnessNumberRow(
+                        title = "工具输出上限",
+                        supporting = "Auto 不截断；数字 = 单个工具输出上限 KB",
+                        auto = harness.toolOutputKb <= 0,
+                        numericValue = if (harness.toolOutputKb > 0) harness.toolOutputKb else 32,
+                        range = TOOL_OUTPUT_RANGE,
+                        autoSummary = "不截断",
+                        valueText = formatKb,
+                        onValueChange = { v -> update { it.copy(toolOutputKb = v) } },
+                        onAutoChange = { auto ->
+                            update { it.copy(toolOutputKb = if (auto) 0 else HarnessSetting.DEFAULT_TOOL_OUTPUT_KB) }
+                        },
+                    )
+                    harnessNumberRow(
+                        title = "网络重试",
+                        supporting = "Auto 沿用默认 3 次；数字 = 自定义重试次数",
+                        auto = harness.networkRetries == HarnessSetting.AUTO,
+                        numericValue = harness.effectiveNetworkRetries,
+                        range = RETRIES_RANGE,
+                        autoSummary = "默认 ${HarnessSetting.DEFAULT_NETWORK_RETRIES} 次",
+                        valueText = formatRetries,
+                        onValueChange = { v -> update { it.copy(networkRetries = v) } },
+                        onAutoChange = { auto ->
+                            update {
+                                it.copy(networkRetries = if (auto) HarnessSetting.AUTO else HarnessSetting.DEFAULT_NETWORK_RETRIES)
                             }
-                            NumberStepper("同时活跃", harness.subagentMaxActive, 0..32) { v ->
-                                update { it.copy(subagentMaxActive = v) }
+                        },
+                    )
+                    harnessNumberRow(
+                        title = "子智能体最大深度",
+                        supporting = "0 = 禁止派生；Auto = 默认 1 层",
+                        auto = harness.subagentMaxDepth == HarnessSetting.AUTO,
+                        numericValue = harness.effectiveSubagentMaxDepth,
+                        range = DEPTH_RANGE,
+                        autoSummary = "默认 ${HarnessSetting.DEFAULT_SUBAGENT_MAX_DEPTH} 层",
+                        valueText = formatDepth,
+                        onValueChange = { v -> update { it.copy(subagentMaxDepth = v) } },
+                        onAutoChange = { auto ->
+                            update {
+                                it.copy(subagentMaxDepth = if (auto) HarnessSetting.AUTO else HarnessSetting.DEFAULT_SUBAGENT_MAX_DEPTH)
                             }
-                        }
-                        Text(
-                            text = "默认 1 层 / 8 个，与 DSH 默认一致；0 表示禁止。运行中可在对话顶栏看到“子智能体 x · 后台 y”。这两项始终生效，不依赖上方的自定义 Harness 开关。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        },
+                    )
+                    harnessNumberRow(
+                        title = "子智能体同时活跃",
+                        supporting = "0 = 禁止；Auto = 默认 8 个同时活跃",
+                        auto = harness.subagentMaxActive == HarnessSetting.AUTO,
+                        numericValue = harness.effectiveSubagentMaxActive,
+                        range = ACTIVE_RANGE,
+                        autoSummary = "默认 ${HarnessSetting.DEFAULT_SUBAGENT_MAX_ACTIVE} 个",
+                        valueText = formatActive,
+                        onValueChange = { v -> update { it.copy(subagentMaxActive = v) } },
+                        onAutoChange = { auto ->
+                            update {
+                                it.copy(subagentMaxActive = if (auto) HarnessSetting.AUTO else HarnessSetting.DEFAULT_SUBAGENT_MAX_ACTIVE)
+                            }
+                        },
+                    )
                 }
             }
 
@@ -182,13 +183,40 @@ fun HarnessSettingPage(vm: SettingVM = koinViewModel()) {
                         checked = harness.vectorMemoryEnabled,
                         onCheckedChange = { v -> update { it.copy(vectorMemoryEnabled = v) } },
                         headlineContent = { Text("启用本地向量记忆检索") },
-                        supportingContent = {
-                            Text("用本地特征哈希向量（非远程 embedding、非语义模型）按当前用户消息给相关记忆片段加分，并把最相关的 4 条附在完整记忆之后。实验性质，可能不准确。")
-                        },
+                        supportingContent = { Text("按当前用户消息给相关记忆片段加分并附在完整记忆之后；实验性，可能不准确。") },
                         leadingContent = { CardGroupIcon(HugeIcons.Brain02) },
                     )
                 }
             }
         }
+    }
+}
+
+/** 同一种 Harness 数值行：标题 + 一行说明 + Auto/数字步进器。 */
+private fun CardGroupScope.harnessNumberRow(
+    title: String,
+    supporting: String,
+    auto: Boolean,
+    numericValue: Int,
+    range: IntRange,
+    autoSummary: String,
+    valueText: (Int) -> String,
+    onValueChange: (Int) -> Unit,
+    onAutoChange: (Boolean) -> Unit,
+) {
+    formItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(supporting) },
+    ) {
+        AutoNumberStepper(
+            label = title,
+            auto = auto,
+            value = numericValue,
+            valueRange = range,
+            autoSummary = autoSummary,
+            valueText = valueText,
+            onValueChange = onValueChange,
+            onAutoChange = onAutoChange,
+        )
     }
 }

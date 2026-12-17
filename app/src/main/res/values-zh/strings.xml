@@ -858,6 +858,8 @@
   <string name="linux_storage_page_uploaded">已上传 %1$d 个文件</string>
   <string name="linux_storage_page_up">上一级</string>
   <string name="linux_storage_page_folder">文件夹</string>
+  <string name="linux_storage_page_open_with">用其他应用打开</string>
+  <string name="linux_storage_page_open_with_failed">没有可打开 %1$s 的应用</string>
   <string name="linux_storage_shared_dir_title">选择使用目录</string>
   <string name="linux_storage_shared_dir_desc">选择一个 Android 真实目录作为本工作区的文件区；现有文件会迁移过去。绑定挂载需要「所有文件访问」权限。</string>
   <string name="linux_storage_shared_dir_not_set">尚未选择目录</string>

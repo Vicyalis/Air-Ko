@@ -4,6 +4,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.plugin.PluginManager
+import me.rerere.rikkahub.data.plugin.DshBundleInstaller
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
@@ -102,7 +103,7 @@ val repositoryModule = module {
     }
 
     single {
-        WorkspaceRepository(get(), get(), get(), get(), get())
+        WorkspaceRepository(get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -120,6 +121,15 @@ val repositoryModule = module {
             client = get(),
             settingsStore = get(),
             appScope = get(),
+        )
+    }
+
+    // DSH 兼容导入器：把 SKILL.md / commands / 指令文件 / HTTP MCP 声明转成 Air-Ko 扩展
+    single {
+        DshBundleInstaller(
+            pluginManager = get(),
+            skillManager = get(),
+            settingsStore = get(),
         )
     }
 

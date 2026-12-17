@@ -1,33 +1,21 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Switch
-import me.rerere.hugeicons.stroke.ChevronDown
-import me.rerere.rikkahub.data.ai.tools.local.DEVICE_READ_ONLY_TOOLS
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,11 +35,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.BatteryFull
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.ChevronDown
 import me.rerere.hugeicons.stroke.Clipboard
 import me.rerere.hugeicons.stroke.Cpu
 import me.rerere.hugeicons.stroke.CursorPointer01
-import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.PictureInPictureOn
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.RefreshCw
@@ -61,17 +49,19 @@ import me.rerere.hugeicons.stroke.ShieldKey
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.local.DEVICE_READ_ONLY_TOOLS
+import me.rerere.rikkahub.data.ai.tools.local.DeviceControlTools
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.security.GlobalApprovalPolicy
 import me.rerere.rikkahub.device.DeviceControlLevel
 import me.rerere.rikkahub.device.DeviceControlMemGuard
 import me.rerere.rikkahub.device.DeviceControlPrefs
 import me.rerere.rikkahub.device.DeviceControlState
 import me.rerere.rikkahub.device.DeviceControlWatchdog
-import me.rerere.rikkahub.device.DeviceDownloader
 import me.rerere.rikkahub.device.DeviceSelfTestResult
 import me.rerere.rikkahub.device.deviceAppLabel
 import me.rerere.rikkahub.device.runActSelfTest
 import me.rerere.rikkahub.ui.components.device.repairResultText
-import me.rerere.rikkahub.ui.components.device.shizukuStateText
 import me.rerere.rikkahub.ui.components.device.watchdogNoteText
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -80,28 +70,15 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.openAccessibilitySettings
-import androidx.compose.runtime.DisposableEffect
-import me.rerere.hugeicons.stroke.ServerStack01
-import me.rerere.rikkahub.data.ai.tools.local.DeviceControlTools
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.device.ShizukuInfo
-import me.rerere.rikkahub.device.ShizukuState
-import me.rerere.rikkahub.device.ShizukuSupport
-import me.rerere.rikkahub.utils.openUrl
-import org.koin.compose.koinInject
-import rikka.shizuku.Shizuku
-import me.rerere.ui.toast.ToasterState
 import me.rerere.ui.toast.ToastType
+import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 设备控制设置页：连接、保活、自检、扩展权限与审计入口都在这里。
- *
- * 设计口径与 Reticle 的设置页一致：先看状态，再给「去授权」；保活相关开关旁边写清对系统权限的
- * 依赖；做不到的事（没有 WRITE_SECURE_SETTINGS 时自动修）明说，不假装。
+ * 设备控制设置页：连接状态、保活、自检与审计等运行配置。
+ * 权限状态与跳转统一收口在「权限与审查」页，这里不再铺开说明。
  */
 @Composable
 fun SettingDeviceControlPage() {
@@ -126,13 +103,9 @@ fun SettingDeviceControlPage() {
     val watchdog = remember(refreshTick, status.level, watchdogEnabled) {
         DeviceControlWatchdog.snapshot(context)
     }
-    val batteryExempt = remember(refreshTick) { isIgnoringBatteryOptimizations(context) }
-    val allFiles = remember(refreshTick) { DeviceDownloader.hasAllFilesAccess(context) }
     val memoryLevel = DeviceControlMemGuard.level
     val settingsStore: SettingsStore = koinInject()
-    val shizukuInfo = remember(refreshTick) { ShizukuSupport.info() }
-    var shizukuSelfTestRunning by remember { mutableStateOf(false) }
-    var shizukuSelfTestOutput by remember { mutableStateOf<String?>(null) }
+    val approvalMode = remember(refreshTick) { GlobalApprovalPolicy.mode(context) }
     val deviceTools = remember(refreshTick) {
         DeviceControlTools(context, settingsStore).getTools()
     }
@@ -142,12 +115,6 @@ fun SettingDeviceControlPage() {
     val downloadAppDirOnly = remember(refreshTick) { DeviceControlPrefs.downloadToAppDirOnly(context) }
     var showIntervalMenu by remember { mutableStateOf(false) }
     var showRetentionMenu by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        val listener = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshTick++ }
-        ShizukuSupport.addPermissionListener(listener)
-        onDispose { ShizukuSupport.removePermissionListener(listener) }
-    }
 
     val containerColor = MaterialTheme.colorScheme.secondaryContainer
     val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -179,6 +146,7 @@ fun SettingDeviceControlPage() {
                     title = { Text(stringResource(R.string.device_control_status_title)) },
                 ) {
                     item(
+                        onClick = { navController.navigate(Screen.Permissions) },
                         headlineContent = { Text(stringResource(R.string.device_control_status_accessibility)) },
                         supportingContent = {
                             Text(
@@ -194,14 +162,8 @@ fun SettingDeviceControlPage() {
                         leadingContent = {
                             CardGroupIcon(HugeIcons.Shield01, containerColor = containerColor, contentColor = contentColor)
                         },
-                        trailingContent = if (status.connected) {
-                            null
-                        } else {
-                            {
-                                TextButton(onClick = { context.openAccessibilitySettings() }) {
-                                    Text(stringResource(R.string.device_control_status_open_settings))
-                                }
-                            }
+                        trailingContent = {
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
                         },
                     )
                     status.foregroundPackage?.let { pkg ->
@@ -252,16 +214,19 @@ fun SettingDeviceControlPage() {
             }
 
             item("virtualScreen") {
-                // 原「Agent 实验室」的虚拟屏 / 鼠标指针悬浮层 / 敏感权限 / 熄屏后台设置按内容分到这里
+                // 虚拟屏 / 悬浮控制 / 熄屏后台等运行配置；权限入口统一在「权限与审查」页
                 CardGroup(title = { Text("虚拟屏") }) {
                     item(
                         onClick = { navController.navigate(Screen.VirtualScreenSettings) },
                         headlineContent = { Text("虚拟屏与悬浮控制") },
                         supportingContent = {
-                            Text("后台虚拟屏、悬浮窗（仅主屏鼠标指针）、敏感权限说明、熄屏与后台运行、唤醒锁")
+                            Text("后台虚拟屏、悬浮控制、熄屏与后台运行")
                         },
                         leadingContent = {
                             CardGroupIcon(HugeIcons.PictureInPictureOn, containerColor = containerColor, contentColor = contentColor)
+                        },
+                        trailingContent = {
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
                         },
                     )
                 }
@@ -297,7 +262,7 @@ fun SettingDeviceControlPage() {
                             val result = selfTestResult
                             when {
                                 selfTestRunning -> Text(stringResource(R.string.setting_page_device_control_selftest_running))
-                                result == null -> Text(stringResource(R.string.setting_page_device_control_selftest_desc))
+                                result == null -> Text("在 Air-Ko 小窗内验证点击、长按、输入、滑动")
                                 !result.windowShown -> Text(stringResource(R.string.setting_page_device_control_selftest_blocked))
                                 result.ok -> Text(stringResource(R.string.setting_page_device_control_selftest_ok))
                                 else -> Text(
@@ -369,71 +334,18 @@ fun SettingDeviceControlPage() {
                 }
             }
 
-            item("shizuku") {
-                CardGroup(
-                    title = { Text(stringResource(R.string.setting_page_device_control_shizuku_section)) },
-                ) {
-                    item(
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_shizuku)) },
-                        supportingContent = { Text(shizukuStateText(context, shizukuInfo)) },
-                        leadingContent = {
-                            CardGroupIcon(HugeIcons.ServerStack01, containerColor = containerColor, contentColor = contentColor)
-                        },
-                    )
-                    if (shizukuInfo.state == ShizukuState.NotRunning || shizukuInfo.state == ShizukuState.Unsupported) {
-                        item(
-                            onClick = { openShizuku(context, toaster) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_get)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_get_desc)) },
-                        )
-                    }
-                    if (shizukuInfo.state == ShizukuState.PermissionNeeded) {
-                        item(
-                            onClick = { ShizukuSupport.requestPermission() },
-                            headlineContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_grant)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_grant_desc)) },
-                        )
-                    }
-                    if (shizukuInfo.state == ShizukuState.Ready) {
-                        item(
-                            onClick = {
-                                if (!shizukuSelfTestRunning) {
-                                    shizukuSelfTestRunning = true
-                                    scope.launch {
-                                        val result = ShizukuSupport.exec("id")
-                                        shizukuSelfTestOutput = result.describe()
-                                        shizukuSelfTestRunning = false
-                                    }
-                                }
-                            },
-                            headlineContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_selftest)) },
-                            supportingContent = {
-                                Text(
-                                    stringResource(
-                                        if (shizukuSelfTestRunning) {
-                                            R.string.setting_page_device_control_shizuku_selftest_running
-                                        } else {
-                                            R.string.setting_page_device_control_shizuku_selftest_desc
-                                        }
-                                    )
-                                )
-                            },
-                        )
-                    }
-                    item(
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_what)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_device_control_shizuku_what_desc)) },
-                    )
-                }
-            }
-
             item("capabilities") {
                 CardGroup(
-                    title = { Text(stringResource(R.string.setting_page_device_control_capabilities)) },
+                    title = { Text("操作前询问") },
                 ) {
                     item(
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_capabilities_desc)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_device_control_capabilities_approval_hint)) },
+                        onClick = { navController.navigate(Screen.Permissions) },
+                        headlineContent = { Text("全局审批策略") },
+                        supportingContent = { Text(approvalMode.label) },
+                        leadingContent = {
+                            CardGroupIcon(HugeIcons.Shield01, containerColor = containerColor, contentColor = contentColor)
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                     )
                     deviceTools.forEach { tool ->
                         item(
@@ -546,15 +458,7 @@ fun SettingDeviceControlPage() {
                         },
                         headlineContent = { Text(stringResource(R.string.setting_page_device_control_watchdog)) },
                         supportingContent = {
-                            Text(
-                                stringResource(
-                                    if (watchdogEnabled) {
-                                        R.string.setting_page_device_control_watchdog_desc_on
-                                    } else {
-                                        R.string.setting_page_device_control_watchdog_desc_off
-                                    }
-                                )
-                            )
+                            Text(if (watchdogEnabled) "被系统关闭时自动恢复" else "已关闭，不会自动恢复")
                         },
                         leadingContent = {
                             CardGroupIcon(HugeIcons.ShieldKey, containerColor = containerColor, contentColor = contentColor)
@@ -584,7 +488,7 @@ fun SettingDeviceControlPage() {
                             refreshTick++
                         },
                         headlineContent = { Text(stringResource(R.string.setting_page_device_control_boot)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_device_control_boot_desc)) },
+                        supportingContent = { Text("重启后自动恢复保活服务") },
                         leadingContent = {
                             CardGroupIcon(HugeIcons.Refresh, containerColor = containerColor, contentColor = contentColor)
                         },
@@ -599,96 +503,28 @@ fun SettingDeviceControlPage() {
                             }
                         },
                         headlineContent = { Text(stringResource(R.string.setting_page_device_control_autostart)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_device_control_autostart_desc)) },
+                        supportingContent = { Text("打开系统的自启动管理页") },
                         leadingContent = {
                             CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor)
-                        },
-                    )
-                    item(
-                        onClick = { requestIgnoreBatteryOptimizations(context, toaster) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_battery)) },
-                        supportingContent = {
-                            Text(
-                                if (batteryExempt) {
-                                    stringResource(R.string.setting_page_device_control_battery_granted)
-                                } else {
-                                    stringResource(R.string.setting_page_device_control_battery_desc)
-                                }
-                            )
-                        },
-                        leadingContent = {
-                            CardGroupIcon(HugeIcons.BatteryFull, containerColor = containerColor, contentColor = contentColor)
                         },
                     )
                 }
             }
 
             item("permissions") {
-                CardGroup(
-                    title = { Text(stringResource(R.string.setting_page_device_control_permissions_section)) },
-                ) {
+                CardGroup {
                     item(
-                        onClick = { openAllFilesAccessSettings(context) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_all_files)) },
-                        supportingContent = {
-                            Text(
-                                if (allFiles) {
-                                    stringResource(R.string.setting_page_device_control_granted)
-                                } else {
-                                    stringResource(R.string.setting_page_device_control_all_files_desc)
-                                }
-                            )
-                        },
+                        onClick = { navController.navigate(Screen.Permissions) },
+                        headlineContent = { Text("权限与审查") },
+                        supportingContent = { Text("通知、悬浮窗、无障碍、Shizuku、相机麦克风、实时活动等") },
                         leadingContent = {
-                            CardGroupIcon(HugeIcons.Download01, containerColor = containerColor, contentColor = contentColor)
+                            CardGroupIcon(HugeIcons.Shield01, containerColor = containerColor, contentColor = contentColor)
                         },
-                    )
-                    item(
-                        headlineContent = { Text(stringResource(R.string.setting_page_device_control_securesettings)) },
-                        supportingContent = {
-                            Text(
-                                if (watchdog.canWriteSecureSettings) {
-                                    stringResource(R.string.setting_page_device_control_granted)
-                                } else {
-                                    stringResource(R.string.setting_page_device_control_securesettings_desc)
-                                }
-                            )
-                        },
-                        leadingContent = {
-                            CardGroupIcon(HugeIcons.Cpu, containerColor = containerColor, contentColor = contentColor)
-                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                     )
                 }
-            }
-
-            item("doc") {
-                Text(
-                    text = stringResource(R.string.setting_page_device_control_doc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
             }
         }
-    }
-
-    shizukuSelfTestOutput?.let { output ->
-        AlertDialog(
-            onDismissRequest = { shizukuSelfTestOutput = null },
-            title = { Text(stringResource(R.string.setting_page_device_control_shizuku_selftest_title)) },
-            text = {
-                Text(
-                    text = output,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { shizukuSelfTestOutput = null }) {
-                    Text(stringResource(R.string.common_confirm))
-                }
-            },
-        )
     }
 }
 
@@ -700,69 +536,8 @@ private fun formatTime(timestamp: Long): String? =
         SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
     }
 
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean = runCatching {
-    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    power.isIgnoringBatteryOptimizations(context.packageName)
-}.getOrDefault(false)
-
-private fun requestIgnoreBatteryOptimizations(context: Context, toaster: ToasterState) {
-    val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-        data = Uri.parse("package:${context.packageName}")
-    }
-    val opened = runCatching { context.startActivity(direct) }.isSuccess
-    if (!opened) {
-        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        val ok = runCatching { context.startActivity(list) }.isSuccess
-        if (!ok) {
-            toaster.show(
-                message = context.getString(R.string.setting_page_device_control_battery_missing),
-                type = ToastType.Warning,
-            )
-        }
-    }
-}
-
-/** 所有文件访问（系统「下载」目录的前置条件）。 */
-private fun openAllFilesAccessSettings(context: Context) {
-    val permissionIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:${context.packageName}"),
-        )
-    } else {
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}"),
-        )
-    }
-    val opened = runCatching { context.startActivity(permissionIntent) }.isSuccess
-    if (!opened) {
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
-            )
-        }
-    }
-}
-
 private fun openAutoStartSettings(context: Context): Boolean =
     me.rerere.rikkahub.device.DeviceControlBootReceiver.openAutoStartSettings(context)
-
-/** 打开 Shizuku 应用；没装就跳到下载页。 */
-private fun openShizuku(context: Context, toaster: ToasterState) {
-    val launched = runCatching {
-        context.startActivity(context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api"))
-    }.isSuccess
-    if (!launched) {
-        val opened = runCatching { context.openUrl("https://shizuku.rikka.app/download/") }.isSuccess
-        if (!opened) {
-            toaster.show(
-                message = context.getString(R.string.setting_page_device_control_shizuku_get_desc),
-                type = ToastType.Warning,
-            )
-        }
-    }
-}
 
 /** 工具描述取第一句，用于设置页的能力清单。 */
 private fun toolDescriptionSummary(description: String): String {

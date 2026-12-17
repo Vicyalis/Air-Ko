@@ -18,6 +18,7 @@ import me.rerere.rikkahub.utils.SoundEffectPlayer
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.WebServerManager
 import me.rerere.tts.provider.TTSManager
+import me.rerere.workspace.WorkspaceManager
 import org.koin.dsl.module
 
 val appModule = module {
@@ -28,7 +29,7 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -55,7 +56,16 @@ val appModule = module {
     }
 
     single {
-        WorkspaceTerminalSessionManager(get(), get(), get())
+        // 常驻 AI/终端会话创建 proot 时必须与 WorkspaceManager 使用同一份共享目录布局。
+        // 这里用 lazy 捕获 Koin scope 而非直接 get WorkspaceManager：WorkspaceManager ->
+        // WorkspaceResidentShellRunner -> 本管理器，直接解析会形成构造期循环依赖。
+        val scope = this
+        WorkspaceTerminalSessionManager(
+            context = get(),
+            appScope = get(),
+            settingsStore = get(),
+            runtimeLayout = { root -> scope.get<WorkspaceManager>().runtimeLayout(root) },
+        )
     }
 
     // 桌面 (code-server) 的安装与启停跨页面存活, 因此和终端会话一样挂 AppScope
@@ -92,6 +102,7 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            context = get(),
             memoryRepository = get(),
             conversationRepository = get(),
             localTools = get(),

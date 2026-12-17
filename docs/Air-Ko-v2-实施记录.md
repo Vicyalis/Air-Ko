@@ -184,3 +184,157 @@
 - 聊天进度上岛现在尊重原有两个开关：`enableNotificationOnMessageGeneration` 与 `enableLiveUpdateNotification` 同时为 true 才请求提升；否则仅显示普通常驻通知（虚拟屏/通话/屏幕控制等敏感状态仍始终上岛）。本机这两项均为 true，已实测 2011 仍 `PROMOTED_ONGOING`。
 - 虚拟屏 `RUNNING` 但首帧未到（应用冷启动中）时显示「正在等待应用画面…」加载态，不再是空白。
 - 最终 `:app:assembleDebug` 成功；`:app:testDebugUnitTest` 600/0 failed/10 skipped；APK 已刷新到 `takeover/deliverables/`（12:16，universal 105MB / arm64 90MB）。
+
+---
+
+# 2026-12-17 第二批 9 项反馈（v2 全量）
+
+> 基线：上一批（`029dafd`）已真机验证；本批工作树约为 76 个改动文件，**全部已重新串行编译、跑单测、构建 APK、装回 OPPO Pad 4 Pro 真机并逐项点验**（2026-12-17 14:00–14:40）。下面每项都写「实测结论」和「未验证/限制」。
+
+## 1. 虚拟屏：手指直接操作、多屏、分辨率设置
+
+**根因（确认）**：旧 `VirtualScreenPage` 的 `pointerInput(bitmap, displayId)` 把**每帧都变化的新 Bitmap** 当作协程 key；手指按住期间来一帧新画面就会 cancel 掉手势协程，所以只有短促点按可能生效，慢按/拖动会断。旧触摸事件时间基混用 `System.nanoTime()` 与 `System.currentTimeMillis()`，多指/长按也不稳。
+
+**修复/新增**
+- `ui/pages/virtualscreen/VirtualScreenPage.kt`：`pointerInput(session.displayId, metrics.width, metrics.height)` 稳定 key + `rememberUpdatedState`（不重启手势协程）；触摸统一 `SystemClock.uptimeMillis()`；手势分发到 `VirtualDisplayManager` 的当前会话。
+- `virtualscreen/VirtualDisplayController.kt`、`VirtualScreenTools.kt`、`ShizukuVirtualDisplayService.kt`：多会话模型（`sessions` / `activeId` / `pendingOpens` / `inFlightOpens` / `openScreen(forceNew)` / `stopSession` / `stopAll` / `stopCurrent` / `selectSession`）；AIDL 未改（服务端本来就按 display 映射）；display 名称 `airko-agent-vd-N`；新增 AI 工具 `virtual_screen_list`，所有 `virtual_screen_*` 支持可选 `screen_id`；`open` 支持 `force_new`，`close` 默认只关当前、`all=true` 关全部；`GenerationLoop` 提示词改为多屏清单（含 screen_id / 尺寸 / 当前屏）。
+- `virtualscreen/VirtualScreenSettings.kt`（新，独立 prefs `airko_virtual_screen_prefs`）：`resolution_width` = Auto(原生) / 1920 / **1600 默认** / 1280 / 1024 / 960，按屏幕宽高比缩放、DPI 同比例（Pad 3392×2400@420：1600→1600×1132@198，1280→1280×906@158，1920→1920×1358@238…）；`max_sessions` 默认 2，可选 1–4。
+- `ui/pages/setting/VirtualScreenSettingsPage.kt` 重写：后台虚拟屏开关、运行状态、打开/停止全部、分辨率选择对话框、最多同时虚拟屏 1–4、刷新。原页的「悬浮窗 / Live Update / 熄屏后台」开关**移到权限中心**（见 §3，避免丢功能）。
+
+**真机实测（新 APK）**
+- 修复前基线：旧版 `input swipe 832 356 832 356 350`（350ms 慢按搜索图标）无任何反应；快击有效。
+- 修复后：ChatGPT 虚拟屏（1600×1132@198，displayId 12）预览中，模板匹配定位搜索图标 → 快击 (890,488)：预览区 2.04% 像素变化（进入搜索页）；`input -d 12 keyevent 4` 返回后与起始截图 **0.0% 差异**；再 `input swipe 890 488 890 488 350`：**2.04% 变化（与快击同样进入搜索页）→ 慢按已生效**。
+- 多屏：点「新建」→ 选 Canta → `dumpsys display` 同时存在 `airko-agent-vd-1`(id 12) 与 `airko-agent-vd-2`(id 13)，均 1600×1132@198；顶部 chip 显示 `ChatGPT`、`Canta`、`已达上限 2`；点 ChatGPT chip 切到 ChatGPT；点「停止当前」后 id 12 消失、Canta 仍在且 chip 只剩 `Canta / 新建`；点「全部停止」后 `airko-agent-vd` 数量 0，回到应用选择页。
+- 分辨率：设置页选 `宽 1280 px` → 显示 `当前：1280 px · 1280×906 · 158 dpi · 新会话生效` → 重新开 ChatGPT → displayId 14 为 1280×906@158（native 420→158 同比例）；页内同时确认「最多同时虚拟屏 当前 2 个 · 可选 1–4」。
+
+**限制**：并发上限 1–4（默认 2）；同一应用默认复用既有会话，要多开同应用需 `force_new`/AI 传参；当前只按原生竖屏比例，不提供横屏/旋转选项；没有做多指缩放/长按菜单的额外真机手势测试（点、慢按已验证，代码里仍有长按/滑动/多指路径）。
+
+## 2. 存储管理：AI 沙盒看不到共享目录 + 设备软件打开
+
+**根因（确认）**：`WorkspaceTerminalSession` 生成 proot 参数时把 `workspaceDir/files:/workspace` 写死，没走 `WorkspaceManager.shellFilesDir(root)`；`WorkspaceResidentShellRunner` 复用常驻 AI 会话，共享目录切换后也没有丢弃旧会话（proot 的 `-b` 启动时已固定）。`WorkspaceRepository` 在 `init` 里异步 apply `sharedDir`，存在会话先于绑定建立的竞态。一次性 `ProotShellRunner` 本来是对的。
+
+**修复**
+- `workspace/WorkspaceManager.kt`：新增 `WorkspaceRuntimeLayout` + `runtimeLayout(root)`（统一计算 `/workspace` 来源：共享目录优先、否则私有 files；外加 bindMounts）。
+- `WorkspaceTerminalSession.kt`：新增纯函数 `buildWorkspaceSessionProotArgs` 使用 layout 绑定；`WorkspaceTerminalSessionManager.kt`：按 `mountKey` 复用/丢弃 AI 会话与预热池。
+- `WorkspaceRepository.kt`：新增第 6 个参数 terminalSessionManager，`init` 先 `runBlocking(IO) { dao.getAll() }` 同步 apply sharedDir；`updateSharedDir` 后 `closeWorkspace(root)` 丢弃该工作区 AI/终端/预热会话。`AppModule` / `RepositoryModule` 接线。
+- 打开：新增 `ui/pages/setting/LinuxStorageOpen.kt` + `SettingLinuxStoragePage.kt` 每行 `HugeIcons.FileView` 按钮。流程：FileProvider 直出（`res/xml/file_paths.xml` 新增 `external-path`）→ 失败复制 cache → `ACTION_VIEW` + `FLAG_GRANT_READ_URI_PERMISSION` + `ClipData`；MIME 平台 + 文本扩展回退 `text/plain`，未知回退 `application/octet-stream`，无 handler 用 `*/*` 重试；目录用 `WorkspaceDocumentsProvider` 的 directory URI `vnd.android.document/directory`。新增单测 `LinuxStorageOpenTest`、`WorkspaceRuntimeLayoutTest`、`WorkspaceSessionProotArgsTest`。
+
+**真机实测**
+- 设备当前工作区 `清饰`：shared_dir=`/storage/emulated/0/Linux`，mode=`bind`。装新 APK 后在**工作区终端**执行 `ls -la /workspace`，输出为共享目录内容：`.airko`、`ENVIRONMENT.md`、`dl_chrome.sh`、`hello_root.txt`(10B)、`hwpdf/`、`letter.html`(8081B)、`sp-cb-textbook/`、`test/`、`test_write_probe.txt`、`zhihu/` —— 不再是旧私有 files 的旧文件。命令输出写到共享盘读取核对（测试文件随后删除）。终端与 AI 共用同一个 `WorkspaceTerminalSessionManager` 的 AI/会话布局，所以 AI 的 `shell` 沙盒同样落到共享目录。
+- 文件打开：在存储管理页点 `hello_root.txt` 的「用其他应用打开」→ 系统 Resolver 弹出（Edge / Quick Preview / Documents / 微信读书 / QQ…）→ 选 Quick Preview → `andes.oplus.documentsreader/...TxtPadActivity` 打开 `hello_root.txt`（可读界面的文件名即为它）。
+- 文件夹打开：点 `hwpdf` 的「用其他应用打开」→ Resolver（Freenotes / Files / 百度网盘 / 夸克）→ 选 Files → 系统 `com.android.documentsui` 打开。**注意：Files 只停在它自己的首页（Air-Ko 目录可点进去），没有直接进到 hwpdf 子目录**——第三方文件管理器对 directory URI 的支持不一致，这是 best-effort。
+
+**限制**：目录「用其他应用打开」多数管理器只打开首页（见上）；未知类型/无 handler 时按 octet-stream / `*/*` 兜底；直接的 FileProvider 授予以本机实测为准，失败会回退 cache 拷贝（不改变原文件）；未逐一测试每种扩展名。
+
+## 3. 设置整合所有权限 + 一键「全部审查」+ 精简说明
+
+**新增**
+- `data/security/GlobalApprovalPolicy.kt`：`GlobalApprovalMode { REVIEW_ALL, FOLLOW_TOOL, ALLOW_ALL }`；`mode(context)/setMode/apply(tools, context)`；`ask_user` 永不覆盖；REVIEW_ALL → 所有非 ask_user 工具 `needsApproval={true}`；ALLOW_ALL → 全 false；FOLLOW_TOOL → 原样。prefs `global_approval_policy` 的 `mode`，默认 FOLLOW_TOOL。
+- `ChatToolFactory.createTools` 末尾统一 `GlobalApprovalPolicy.apply(assembleTools(...))`；`GenerationLoop.bindSubagentTools` 保留 `subagent_spawn` 的 `tool.needsApproval`（不再强制 false）；新增 AI 创作工具默认 `needsApproval=true`，会被全局策略覆盖。
+- 新 `ui/pages/setting/PermissionsPage.kt`（约 560 行，Route `Screen.Permissions`）：顶部三态 `全部审查 / 跟随单项 / 全部放行`（即用户说的一键开关）；通知与提醒（通知权限、实时活动/流体云、通知使用权）；设备控制（无障碍、悬浮窗、Shizuku、写入安全设置、所有文件访问）；影像与数据（相机、麦克风、日历、使用情况、本地网络）；后台运行（忽略电池优化）；**Agent 运行与熄屏**（空闲自动熄屏、运行时保持亮屏、熄屏/切后台继续运行、运行时持有唤醒锁——即原虚拟屏页被重写后需保留的 `AgentPowerSetting` 4 项，已补回）。每行显示真实状态 + 跳转。
+- `SettingPage` 顶部新增「权限与审查」CardGroup（权限中心入口 + 当前模式值）；`SettingDeviceControlPage` 删掉重复 Shizuku 整卡、扩展权限卡与长说明，只留状态/虚拟屏入口/自检/审批/审计等，顶部加「全局审批策略 → 当前模式」。
+- 精简说明：权限页每项只有状态；设备控制页删除长段落；设置首页权限入口副标题缩为「权限与全局审批策略」；主动助手副标题缩为「后台主动提醒与检查」；OpenAI 账号卡的 5 条长 bullet 压缩为 3 条、认证方式说明压成一句、登录提示压成一句。
+
+**真机实测**
+- 权限页显示：通知权限已允许、实时活动已允许、通知使用权已授权、悬浮窗已允许、Shizuku 已就绪 · root、无障碍服务**未开启**（与 `settings get secure enabled_accessibility_services` 的实际值一致）、写入安全设置未授权（可复制 ADB 命令）、忽略电池优化未忽略、Agent 运行与熄屏 4 个开关均显示。
+- 切「全部审查」→ prefs `global_approval_policy.xml` 的 `mode=REVIEW_ALL`，说明变为「所有工具调用都先询问你（提问工具除外）」。回聊天发英文任务让它调用 `get_time_info`：出现「获取时间信息」+「拒绝 / 批准」按钮；点「批准」后执行成功，助手回复「2026年12月17日，星期四，14:14，北京时间。」；随后切回「跟随单项」（prefs=FOLLOW_TOOL）。
+- 另测 AI 创作：在「跟随单项」下 `create_skill` 也弹出「批准/拒绝」；批准后生成技能并回复「装好了，weather-brief 技能已启用，从下一轮起可以加载。」（详见 §4）。
+
+**注意**：全局策略在**下一轮**生成生效（in-flight 的工具快照不会热替换）；`ALLOW_ALL` 会放行所有工具（含 AI 创作工具/MCP/设备控制），请只在信任当前对话时用；子智能体的 `subagent_spawn` 仍遵循它自己的单项设置（已修复此前被强制放行的问题）。
+
+## 4. DSH 插件兼容、统一插件/Skills/MCP、商城、AI 创建
+
+**DSH 兼容矩阵（对照本机 DSH 0.3.0-rc.2 源码/文档）**
+| 层 | 行为 |
+| --- | --- |
+| ✅ `SKILL.md`（YAML frontmatter、`whenToUse`、附带文件） | 直接导入为 Air-Ko 技能并启用；`use_skill` 按需加载 |
+| 🔄 DSH bundle（`package.json` → `dsh.bundle.patch` → `cordis.patch.yml`；locale meta；`INSTRUCTIONS.md`/`FOR-AI.md`/`AGENTS.md`/`PROMPT.md`；`commands/*.md`、`prompts/*.md`） | 转成提示词插件并自动启用；commands 只是提示词片段，**不是 /斜杠命令** |
+| 🔄 `@deepseek-ai/dsh-mcp-client` 的 `streamable-http` + url/headers 行 | 转为 Air-Ko MCP server 并绑定；同 URL/同名复用旧 id 保留 tools/oauth |
+| ⛔ Cordis Host JS（index.js/apply/Service）、Client UI（dsh.client/React slots）、`ctx.tools.register`、stdio MCP、`!!js` 动态表达式 | **不执行/不支持**；报告与详情明确标 unsupported；只读静态配置，不假装修好 |
+| 🔄 Air-Ko 旧 prompt-pack JSON | 保留兼容，仍转提示词插件 |
+
+**实现**：新 `data/plugin/{DshBundle,DshBundleInstaller,ExtensionCatalog,ExtensionEnablement,ExtensionAuthoring}.kt`；`PluginManifest` 增 `kind/source/sourceUrl/tags/skills/commands/mcpServers/license/importedAt`（旧 JSON 兼容）；`RecommendInstaller` 的 DSH 安装改为委托 `DshBundleInstaller`（统一规则）；`DshCompatPage` 重写为真实矩阵+导入报告；`DshCompat.kt` 升级真 YAML 解析。统一开关 = 更新全部 assistant + 全部已有会话的 `ConversationConfig`（修掉「设置里开了但已有会话快照不生效」）；AI 创建只改当前 assistant+当前会话。
+**UI**：`PluginsPage` 重写为顶部 `插件 N / 技能 N / MCP N` 分段 + 搜索 + 每行名称/摘要/右侧 Switch；点行打开本地全屏 `PluginDetailPage`（来源/版本/描述/提示词或技能正文/MCP 配置（headers/OAuth 脱敏）/原始文件/开关/删除/打开来源/跳完整设置）；技能详情加「转为提示词插件」。右下角 `ExtendedFAB「商城」` → 既有 `Screen.RecommendList(kind)`（真实远端索引）；右上「导入」sheet 收拢本地 .md/.json/.zip/.tgz、DSH 兼容说明、URL 提示词 JSON、示例插件；导入完弹报告。插件 tab 底部保留 6 个内置离线 DSH 兼容示例。未新增路由。
+**AI 创作工具**（始终注入）：`create_skill(name, description, instructions, when_to_use?, overwrite?)`、`create_plugin(name, description, prompt, version?, author?)`、`create_mcp_server(name, url, transport?=streamable_http|sse, headers?)`（仅 http(s)，拒绝 stdio）；三者 `needsApproval=true`，受全局策略覆盖；`AgentPolicyPrompt` 加第 8 条。
+
+**真机实测**
+- 设置→插件：分段显示 `技能 8 / MCP 服务器 2 / 插件 0`（后变 1）；空态有「打开商城」「导入本地文件」；点右下角 FAB → 真的拉取远端（先显示「正在加载推荐内容…」，随后列出 DSH 开放市场 1714 条中的 Archify 架构图 / Mole 磁盘清理 / OpenViking 记忆 / Next AI Draw.io / …，带「DSH 插件 · Air-Ko 移植版 / 自动识别」等标）。数据源是既有 `RecommendSourceRules.defaultSources` 的 DSH Open Market / DSH Market + Anthropic Skills / MCP Registry / builtin；**社区目录，不是 DSH 官方商店**（DSH 本身无默认 index）。
+- 选 OpenViking 记忆 → 详情有「Android 兼容性：Air-Ko 移植版」→「下载并安装」→ 安全确认「我已知晓，继续」→ **安装成功：已安装 Air-Ko 移植版「OpenViking」，插件已启用**；`files/plugins/deepseek-openviking.json` 落盘。返回插件页：`插件 1`，列表出现 `OpenViking 1.0.0` + Switch；点名称进详情：已启用说明、来源本地安装、作者、链接、系统提示词正文、原始文件路径。
+- AI 创建：见 §3，`create_skill` 经批准后 `files/skills/weather-brief/SKILL.md` 内容正确（YAML `name/description` + 正文），`files/skills/` 由 8 个变 9 个；AI 回复确认已启用。`create_plugin` / `create_mcp_server` 只有单测（`ExtensionAuthoringTest` 7 例）没有逐一点聊天验证。
+- 单测：`DshBundleTest 8`、`DshCompatTest 9`（含新增 2）、`ExtensionCatalogTest 4`、`ExtensionAuthoringTest 7`、`RecommendDshTest 6` 全绿；新测试覆盖 bundle/MCP/stdio/JS/!!js/计划、统一目录+开关 union、技能转插件、校验/roundtrip/HTTP MCP 拒绝 stdio。
+
+**限制 / 未验证**：Cordis/Client JS 永不执行；stdio MCP 不支持；`commands/*.md` 不会成为斜杠命令；`!!js` 不求值；远端索引内容可能变化，纯 JS 包会如实失败并给报告；**已安装插件在下一轮生成时注入系统提示词**这点未用真实模型对比验证（只确认详情显示已启用 + 代码链路单测）；MCP 的连接/工具发现未真机验证；统一开关会逐个更新会话 config，会话很多时可能稍慢。
+
+## 5. `/` `@` 彩色调用 UI + 底部圆角胶囊 + 颜色设置
+
+- 新 `ui/components/ai/MentionUi/{MentionTokens,MentionUiPrefs,MentionChips,MentionSettingsSection}.kt` + `MentionUiTest`（拆成 3 个 test class，共 27 例）。`ChatInput.kt`：用 Material3 `TextField(state, outputTransformation)` + `addStyle(SpanStyle(color))` 给 token 着色；输入框下方 `RoundedCornerShape(999.dp)` 长胶囊显示可点 chips（图标、名称、× 移除）；候选弹窗同色；全屏编辑也接入。规则：`/名称`、`@名称`、`/workspace/...`（@ 色）；裸 `/` `@` 不算；URL、`/usr/bin/env` 等不算；含空格名称靠选中时记录的 `PinnedMention` 绑定。
+- 设置：设置→偏好设置→界面偏好最底部「提及与调用样式」：预设 `DSH 默认 / CODEX / 自定义`、总开关、实时预览、12 色板 + hex 输入；独立 prefs `mention_ui_prefs`；DSH 默认 `/`=`#0E7490`（青绿）、`@`=`#3B5BDB`（蓝）；Codex 预设另一套深浅色。
+- **真机实测**：输入 `/` → 弹「调用」候选（doc-coauthoring、DeepWiki MCP、Context7 MCP、pdf…），点选后输入框文本变 `#0E7490`（像素采样 628 个该色像素；普通文字是 `#252525`），下方出现圆角胶囊，含 `/doc-coauthoring` chip 与「移除 /doc-coauthoring」，点 × 可移除；输入 `@` → 「提及」候选（/workspace 路径、模式注入等），选「创造模式」→ `@创造模式` chip 与 `#3B5BDB` 色（744 个该色像素）。候选可点选；点选不会误发送。
+
+**限制**：颜色只在 Compose 文本渲染层生效（不是系统输入法富文本）；IME 组词态下的实时着色依赖平台，未专门测；已绑定 token 被手工改字后只按文本规则着色（不再高亮整段）；未在不同字体/深色模式下逐一截图核色。
+
+## 6. 用量账本并入统计页
+
+- `StatsPage.kt` 移除「用量账本」入口行，改为在单 `LazyColumn` 底部直接渲染：`UsageLedgerSectionTitle("用量账本")`、`UsageLedgerIntro`、`UsageLedgerTotals`、按来源（`byKind`）、最近请求（`UsageRecentRow`，沿用 summary 的最近 80 条）；`UsageLedgerPage.kt` 重构为共享组件（独立路由保留兼容）。`CostCard` 从历史恢复。
+- **真机**：统计页顶部依旧热力图 + 总对话/总消息/输入/输出/缓存/启动次数 + 费用估算；往下滚出现完整用量账本：按来源分区与最近请求（如「主动提问 · 12-17 11:37:28 · DeepSeek V4.1 Flash · 入 305 / 出 6 / 缓存 —」「记忆整理 · …」）。此前入口已不在统计页中。
+
+**限制**：最近记录上限仍是 80 条（原 `RECENT_LIMIT`），所以统计页很长；已按原样保留共享数据，未做分页。
+
+## 7. OpenAI：ChatGPT 账号额度模式
+
+- 新增 `ai/.../openai/{OpenAICodexOAuth,OpenAICodexAuthManager,OpenAICodexModels,CodexAccountAPI}.kt`；`ProviderSetting.OpenAI` 增 `authMode: OpenAIAuthMode=API_KEY`（旧 JSON 默认 API_KEY）；`OpenAIProvider` 在 ACCOUNT 模式把文本请求路由到 `https://chatgpt.com/backend-api/codex/responses`（Codex Responses SSE，去日志拦截器、Bearer access token + chatgpt-account-id + originator/version 头；去掉 temperature/top_p/max_output_tokens；`include` 含 `reasoning.encrypted_content`）；`listModels` 返回 12 个 Codex 预设（`gpt-6.3-astra` … `gpt-5.5`）；余额查询/Embedding/图片在账号模式明确报错并提示切回 API Key。
+- OAuth：Authorization Code + PKCE（client_id `app_EMoamEEZ73f0CkXaXp7hrann`、`auth.openai.com/oauth/authorize`、scope `openid profile email offline_access api.connectors.read api.connectors.invoke`、`codex_cli_simplified_flow`、state）；回调 `localhost:1455/auth/callback`（占用时 1457）由 `:oauth` 的 `OAuthLoopbackCallbackServer` + Custom Tabs 处理；token 用 Android Keystore AES-256-GCM 加密存私有 SharedPreferences（不入 Settings/日志/备份明文）；提前 5 分钟自动 refresh，401 强刷重试，退出先清本地再 best-effort revoke 8 秒超时。
+- UI（设置→模型与服务→提供商→OpenAI→配置）：官方 OpenAI 才显示「认证方式：API Key / ChatGPT 账号」；账号模式显示「ChatGPT 账号登录」卡片（未登录：登录按钮/等待/取消；已登录：套餐、邮箱、脱敏 account id、access 到期、退出、立即刷新），以及压缩后的额度说明与「账号模式模型」补齐按钮；切换方式/补模型后需点底部悬浮「保存」。
+- **真机实测**：切到「ChatGPT 账号」出现登录卡；点「登录 ChatGPT 账号」→ 系统 Edge Custom Tab 打开 `auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_…` → **OpenAI 页面返回 JSON：`unsupported_country_region_territory`**（当前网络所在国家/地区不支持）。因此**本机、当前网络无法完成真实登录**；未登录状态下无 token，未发起任何 Codex 请求。已切回 API Key 模式。
+- 单测：`OpenAICodexOAuthTest` 35 例全过（PKCE 向量、授权 URL、表单/JSON、claims、token 刷新/校验、错误映射、Codex 请求体/头、旧 JSON 兼容等）。
+- **限制（务必知悉）**：① **没有完成真实 ChatGPT 账号的端到端验证**——本机被地区限制挡住，登录、换 token、刷新、Codex `/responses`、额度/限速/风控、模型可用性都未真实跑通；② 走的是 Codex CLI 的公开 client_id 与 chatgpt.com 后端，属于逆向/非官方接入，**可能违反 OpenAI 条款、随时可被风控/下线**，有账号风险；③ 协议细节（refresh 用 JSON、localhost vs 127.0.0.1、是否发 OpenAI-Beta、instructions 位置）来自 2026-12-17 查阅的 codex main，服务端可能已不同；④ 账号模式只支持 Codex 文本+工具调用，不支持 embedding/图片/余额查询；⑤ 需支持地区的网络环境；`allowBackup` 下密文备份到新设备也无法解密（会清掉要求重登）。
+
+## 8. 删除提供商里的「推荐提供商」
+
+- `SettingProviderPage.kt`：删掉顶栏推荐按钮、推荐 Sheet、推荐列表及全部 `RECOMMENDED_PROVIDERS` 引用；保留导入/二维码导入、添加自定义、搜索、排序、删除确认。
+- 删除 `data/datastore/RecommendedProviders.kt`（全仓已无引用）；`OnboardingPage` 同步移除 `RECOMMENDED_PROVIDERS` 推荐区块，只按 `providers` 搜索列出。
+- 保留 `data/recommend`（那是插件/技能/MCP 商城，未动）与 strings 里未再使用的字符串键。
+- **真机**：设置→模型与服务→提供商页顶栏只有「返回」和「＋添加」，无推荐提供商入口；Onboarding 不再有推荐区块（代码/编译确认，本轮未重走 onboarding 流程）。
+
+## 9. Harness：Auto / 数字直填，去掉滑块，与子智能体统一 UI
+
+- `data/datastore/Settings.kt`：`HarnessSetting` 新语义 + `HarnessSettingSerializer`（JSON `format:2`；旧格式（无 format）迁移：`maxSteps` 一律 → 0=Auto，其余旧数值保留；新格式 round-trip）。字段：`maxSteps` 0=Auto（不限，默认 0）/>0=单轮步数；`contextTokenBudget` 0=Auto（按模型），>0 直接预算（≥256，不再夹模型上限）；`toolOutputKb` 默认 32、**0=Auto 不截断**、>0=KB 上限（不再夹 256）；`networkRetries` -1=Auto(默认 3)、≥0 自定义（不夹 5）；`subagentMaxDepth` 1（-1=Auto=1，0=禁用，不夹上限）；`subagentMaxActive` 8（-1=Auto=8，0=禁用）；`customEnabled` 保留但不读。解析属性 `maxStepsLimit` / `contextBudgetOverride` / `toolOutputLimitChars` / `effectiveNetworkRetries` / `effectiveSubagentMaxDepth` / `effectiveSubagentMaxActive`。
+- `GenerationLoop.kt`：`generateText(maxSteps: Int = 0)`；每轮顶部按「用户数字 > caller 兜底 > null 无上限」解析；`maybeTruncateToolOutput(limitChars: Int?)`（null 不截断）；token 预算新逻辑；重试次数用 `effectiveNetworkRetries`；子智能体深度/活跃数不再 coerce；`bindSubagentTools` 保留 spawn 的 `needsApproval`；错误文案 `Settings -> Harness`。
+- `HarnessSettingPage.kt` 重写：**无 Slider、无 customEnabled 开关**；单一 `CardGroup("Agent 循环")` 六行同款 `AutoNumberStepper`（`Auto` FilterChip + 减少/数值/增加 + 点数值弹数字输入框；范围很大）；下方独立的「向量记忆」Switch。`SettingStepper.kt` 保留 `NumberStepper` 并新增 `AutoNumberStepper`。
+- 单测：`HarnessSettingTest 8`（旧格式迁移/新格式 roundtrip/边界/Auto 解析）、`GenerationLoopStepLimitTest 4`（步数上限、0=Auto 无上限、输出截断 null 不截断、重试/子智能体解析）全绿。
+- **真机**：Harness 页六行：工具循环步数（Auto/不设上限）、上下文 Token 预算（Auto/按模型自动）、工具输出上限（旧值 256 KB）、网络重试（旧值 5 次）、子智能体最大深度（旧值 5 层）、子智能体同时活跃（旧值，下方）；全部是 Auto 按钮 + 步进器，无滑块。点工具输出上限的 `Auto` → 状态变「不截断」（并持久化）。**旧 `customEnabled=true` 的数值（256 KB / 5 次 / 5 层）被保留**；如要完全不限制，把对应行点成 Auto 即可（工具循环步数/上下文预算已默认 Auto）。
+
+**注意**：`MemoryConsolidator` 等后台任务仍会传自己的小步数兜底（例如 32），这只影响后台记忆整理，不影响聊天主循环/子智能体（用户设 Auto=0 时不限制）；向量记忆开关独立保留。
+
+## 其他修复（本轮集成时发现）
+
+- **FloatingWindow 启动崩溃**：装新 APK 首次启动崩溃并进入 SafeMode，栈顶 `FxControl 已被 cancel，不能再操作`（TTS 悬浮窗 `FloatingWindow.kt:35` 在 Activity 销毁竞态里调用 `hide()`）。已对 `show/hide/cancel` 加 `runCatching` 并在 `onDispose` 把 `window` 置空；后续多次强停/重启/安装均正常进主界面。
+- 测试环境问题：`WorkspaceSessionProotArgsTest` 在 Windows 大小写不敏感文件系统上 `Linux` 与 `linux` 临时目录冲突 → 改名 `shared-android-dir`；`LinuxStorageOpenTest` KDoc 里 `text/*` 触发 Kotlin 嵌套注释 → 改写。
+- 集成时还修了他人代码的编译问题：`DshCompatPage`/`PluginsPage` 的 `Modifier.padding(horizontal=.., top=..)` 非法重载；`DshBundle`/`DshCompat`/`PluginManager` 的 KDoc `/*` 嵌套注释。
+
+## 最终验证 / 构建（2026-12-17 14:35）
+
+| 项 | 结果 |
+| --- | --- |
+| `:app:compileDebugKotlin -x :web:buildWebUi` | BUILD SUCCESSFUL |
+| `:ai:testDebugUnitTest` | **274 tests / 0 failed / 0 skipped（34 classes）** |
+| `:app:testDebugUnitTest` | **677 tests / 0 failed / 10 skipped（87 classes）** |
+| `:workspace:testDebugUnitTest` | **52 tests / 0 failed / 14 skipped（7 classes）** |
+| `:app:assembleDebug -x :web:buildWebUi` | BUILD SUCCESSFUL（14:35） |
+| APK | `app/build/outputs/apk/debug/app-universal-debug.apk`（104MB，14:35）；`app-arm64-v8a-debug.apk`（88MB）；x86_64（89MB）。web-ui 本轮无改动，未重建 |
+| 真机 | 安装 universal APK 成功；强停/重启/重装后启动到主界面正常（修复 FloatingWindow 后）；上述各页均用 adb + uiautomator + dumpsys + 截图/像素核对验证 |
+| 交付副本 | `takeover/deliverables/Air-Ko-v2-universal-debug.apk`、`Air-Ko-v2-arm64-debug.apk`（14:38 刷新） |
+
+**真机上留下的测试状态（供用户知晓）**：从 DSH 商城安装了 OpenViking 记忆插件（已启用）；通过聊天 AI 创建了 `weather-brief` 技能（已启用）；OpenAI 仍为 API Key 模式；审批策略已恢复「跟随单项」；虚拟屏已全部停止、分辨率设为 1280（旧 1600），最多同时 2 个；工具输出上限已从 256 KB 改为 Auto。若不需要这些测试产物，可在插件/技能页删除。
+
+## 本轮未验证 / 必须如实告知的限制
+
+1. **OpenAI 账号登录**：当前网络被 OpenAI 返回 `unsupported_country_region_territory`，**未完成真实登录/额度消耗验证**；且该接入是非官方 Codex 客户端路径，有条款与风控风险（详见 §7）。
+2. **DSH 兼容**只是 T0 导入/转换层：不执行 Cordis Host JS 与 Client UI，不支持 stdio MCP、`!!js`；`commands` 不是斜杠命令；商城是社区目录（DSH 无官方默认商店）。
+3. **MCP 新建/连接**、`create_plugin`、`create_mcp_server`、插件提示词对下一轮回答的实际影响未逐一真机验证（有单测/代码链路核对）。
+4. **文件夹「用其他应用打开」**在系统 Files 只打开首页（不直达目录）；文件打开已实测成功。
+5. **虚拟屏**：点按/350ms 慢按、多屏、切屏、停止当前/全部、分辨率已实测；拖动/长按/多指路径未逐项真机验证；上限 1–4；竖屏比例。
+6. **ColorOS 通知**：仍会强制应用小图标并按应用聚合（前一批已述，未变）。
+7. **全局审批**：已验证 REVIEW_ALL 弹窗→批准→执行；ALLOW_ALL 未真机验证（单测覆盖）；in-flight 运行不热切换。
+8. **统计页**：账本最近 80 条全部展开，页面很长（功能正确，未做折叠/分页）。
+9. **Harness**：后台记忆整理仍有自己的小步数兜底（不是聊天主循环）；真机设备保留了旧自定义数值（256KB / 5 次 / 5 层），Auto 可一键解除。

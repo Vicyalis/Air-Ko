@@ -21,6 +21,7 @@ import me.rerere.ai.provider.EmbeddingGenerationResult
 import me.rerere.ai.provider.ImageEditParams
 import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.OpenAIAuthMode
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationResult
@@ -50,16 +51,34 @@ private const val TAG = "OpenAIProvider"
 
 class OpenAIProvider(
     private val client: OkHttpClient,
-    context: Context? = null
+    context: Context? = null,
 ) : Provider<ProviderSetting.OpenAI> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
+    private val appContext: Context? = context?.applicationContext
 
     private val chatCompletionsAPI = ChatCompletionsAPI(client = client, keyRoulette = keyRoulette)
     private val responseAPI = ResponseAPI(client = client, keyRoulette = keyRoulette)
 
+    /**
+     * 账号模式专用客户端：去掉共享 OkHttpClient 上的日志拦截器，避免 Bearer token /
+     * chatgpt-account-id 被 HttpLoggingInterceptor 或请求日志记录。代理、超时等设置保留。
+     */
+    private val codexClient by lazy {
+        client.newBuilder().apply {
+            interceptors().clear()
+            networkInterceptors().clear()
+        }.build()
+    }
+    private val codexAccountAPI by lazy { CodexAccountAPI(client = codexClient, context = appContext) }
+
 
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> =
         withContext(Dispatchers.IO) {
+            if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+                // Codex 后端没有与 /v1/models 等价的公开模型列表；返回官方 Codex 目录中的预设，
+                // 用户仍可在「模型」页手动添加任意 model id。实际可用性由账号套餐决定。
+                return@withContext OpenAICodexModels.presetModels()
+            }
             val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
             val request = Request.Builder()
                 .url("${providerSetting.baseUrl}/models")
@@ -89,6 +108,9 @@ class OpenAIProvider(
         }
 
     override suspend fun getBalance(providerSetting: ProviderSetting.OpenAI): String = withContext(Dispatchers.IO) {
+        if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+            error(ACCOUNT_UNSUPPORTED_MESSAGE)
+        }
         val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
         val url = if (providerSetting.balanceOption.apiPath.startsWith("http")) {
             providerSetting.balanceOption.apiPath
@@ -121,7 +143,13 @@ class OpenAIProvider(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): Flow<StreamChunk> = if (providerSetting.useResponseApi) {
+    ): Flow<StreamChunk> = if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+        codexAccountAPI.streamText(
+            providerSetting = providerSetting,
+            messages = messages,
+            params = params
+        )
+    } else if (providerSetting.useResponseApi) {
         responseAPI.streamText(
             providerSetting = providerSetting,
             messages = messages,
@@ -139,7 +167,13 @@ class OpenAIProvider(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): TextGenerationResult = if (providerSetting.useResponseApi) {
+    ): TextGenerationResult = if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+        codexAccountAPI.generateText(
+            providerSetting = providerSetting,
+            messages = messages,
+            params = params
+        )
+    } else if (providerSetting.useResponseApi) {
         responseAPI.generateText(
             providerSetting = providerSetting,
             messages = messages,
@@ -157,6 +191,9 @@ class OpenAIProvider(
         providerSetting: ProviderSetting.OpenAI,
         params: EmbeddingGenerationParams
     ): EmbeddingGenerationResult = withContext(Dispatchers.IO) {
+        if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+            error(ACCOUNT_UNSUPPORTED_MESSAGE)
+        }
         require(params.input.isNotEmpty()) { "Embedding input cannot be empty" }
 
         val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
@@ -211,6 +248,9 @@ class OpenAIProvider(
         require(providerSetting is ProviderSetting.OpenAI) {
             "Expected OpenAI provider setting"
         }
+        if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+            error(ACCOUNT_UNSUPPORTED_MESSAGE)
+        }
 
         val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
 
@@ -260,6 +300,9 @@ class OpenAIProvider(
     ): Flow<ImageGenerationItem> = flow {
         require(providerSetting is ProviderSetting.OpenAI) {
             "Expected OpenAI provider setting"
+        }
+        if (providerSetting.authMode == OpenAIAuthMode.ACCOUNT) {
+            error(ACCOUNT_UNSUPPORTED_MESSAGE)
         }
         require(params.images.isNotEmpty()) {
             "At least one image is required"
@@ -433,5 +476,8 @@ class OpenAIProvider(
 
     companion object {
         private val SUPPORTED_EDIT_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+        private const val ACCOUNT_UNSUPPORTED_MESSAGE =
+            "ChatGPT 账号模式只支持 Codex Responses 文本对话（含工具调用），不支持余额查询、Embedding、图片生成/编辑；如需这些能力请切换回 API Key 模式。"
     }
 }

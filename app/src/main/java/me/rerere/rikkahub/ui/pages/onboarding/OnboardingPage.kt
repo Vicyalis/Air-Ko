@@ -77,7 +77,6 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.RECOMMENDED_PROVIDERS
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.device.DeviceControlState
@@ -376,19 +375,10 @@ private fun ProviderPicker(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
 
-    // 推荐列表的 id 和内置项一致，这里取设置里那一份，避免配出两个同名服务商
-    val recommended = remember(providers) {
-        RECOMMENDED_PROVIDERS.mapNotNull { candidate ->
-            providers.find { it.id == candidate.id }
-        }
-    }
-    val recommendedIds = remember(recommended) { recommended.map { it.id }.toSet() }
-    val others = remember(providers, recommendedIds) {
-        providers.filter { it.id !in recommendedIds }
-    }
-    val matched = remember(others, query) {
-        if (query.isBlank()) others
-        else others.filter { it.name.contains(query, ignoreCase = true) }
+    // 推荐提供商已整体移除：这里只列出用户自己的提供商，按名称过滤。
+    val matched = remember(providers, query) {
+        if (query.isBlank()) providers
+        else providers.filter { it.name.contains(query, ignoreCase = true) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -429,16 +419,6 @@ private fun ProviderPicker(
                     },
                     placeholder = { Text(stringResource(R.string.onboarding_provider_search)) },
                 )
-            }
-
-            if (query.isBlank() && recommended.isNotEmpty()) {
-                item {
-                    CardGroup(title = { Text(stringResource(R.string.onboarding_provider_recommended)) }) {
-                        recommended.forEach { provider ->
-                            providerPickerItem(provider, onPick)
-                        }
-                    }
-                }
             }
 
             if (matched.isNotEmpty()) {

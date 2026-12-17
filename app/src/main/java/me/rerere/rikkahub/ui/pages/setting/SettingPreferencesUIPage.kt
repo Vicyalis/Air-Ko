@@ -58,6 +58,7 @@ import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.SidebarBackgroundType
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FileUtils
+import me.rerere.rikkahub.ui.components.ai.mentionui.MentionAppearanceSettingsSection
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -518,6 +519,10 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         leadingContent = { CardGroupIcon(HugeIcons.TextFont) },
                     )
                 }
+            }
+
+            item {
+                MentionAppearanceSettingsSection()
             }
         }
     }

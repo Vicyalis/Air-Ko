@@ -17,6 +17,7 @@ import android.view.Surface
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 
 /**
@@ -32,6 +33,7 @@ import kotlin.system.exitProcess
 class ShizukuVirtualDisplayService : IShizukuVirtualDisplayService.Stub() {
     private val context: Context by lazy { ShizukuShellContext.create() }
     private val displays = ConcurrentHashMap<Int, VirtualDisplay>()
+    private val displaySeq = AtomicInteger(1)
     private val launchLock = Any()
     private var clientToken: IBinder? = null
     private val deathRecipient = IBinder.DeathRecipient { destroy() }
@@ -147,8 +149,9 @@ class ShizukuVirtualDisplayService : IShizukuVirtualDisplayService.Stub() {
 
     private fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int, trusted: Boolean): Int {
         val flags = VirtualDisplayFlags.compute(Build.VERSION.SDK_INT, trusted)
+        // 一个 UserService 可同时创建多块虚拟屏：名字加序号，方便 dumpsys display 区分。
         val display = displayManager.createVirtualDisplay(
-            DISPLAY_NAME,
+            "$DISPLAY_NAME-${displaySeq.getAndIncrement()}",
             width,
             height,
             dpi,
